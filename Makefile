@@ -1,7 +1,8 @@
 .PHONY: test lint clean docs-build docs-serve pdf
 
-TEX = math_formulation.tex
-PDF = math_formulation.pdf
+DOCS_DIR := docs
+TEX_SRC  := $(DOCS_DIR)/math_formulation.tex
+PDF_OUT  := $(DOCS_DIR)/math_formulation.pdf
 
 test:
 	pytest
@@ -9,13 +10,11 @@ test:
 lint:
 	ruff check src/ tests/
 
+pdf: $(PDF_OUT)
 
-
-
-pdf: $(PDF)
-
-$(PDF): $(TEX)
-	latexmk -pdf -interaction=nonstopmode -halt-on-error $(TEX)
+$(PDF_OUT): $(TEX_SRC)
+	mkdir -p $(DOCS_DIR)
+	pdflatex -interaction=nonstopmode -output-directory=$(DOCS_DIR) $<
 
 docs-build:
 	mkdocs build --strict
@@ -24,7 +23,7 @@ docs-serve:
 	mkdocs serve
 
 clean:
-	latexmk -C $(TEX) 2>/dev/null || rm -f *.aux *.log *.fls *.fdb_latexmk *.out $(PDF)
+	latexmk -C -outdir=$(DOCS_DIR) $(TEX_SRC) 2>/dev/null || rm -f $(DOCS_DIR)/*.aux $(DOCS_DIR)/*.log $(DOCS_DIR)/*.fls $(DOCS_DIR)/*.fdb_latexmk $(DOCS_DIR)/*.out $(PDF_OUT)
 	find . -type f -name "*.pyc" -delete
 	find . -type d -name "__pycache__" -delete
 	rm -rf site/
