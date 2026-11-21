@@ -1,4 +1,4 @@
-site_name: "OptiProject Documentation"
+site_name: "Dynamic Routing Engine Documentation"
 theme:
   name: material
   features:

@@ -1,0 +1,119 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{hyperref}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{definition}{Definition}
+
+\title{\textbf{Mathematical Formulation \& Hybrid Optimization Specification}\\[4pt]
+\large Dynamic Multi-Depot Vehicle Routing with Time Windows, Capacity, Resource Endurance, and Reassignment Control (\text{D-MDVRPTW})}
+\author{Routa Optimization Engine Specification}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document specifies the rolling-horizon Mixed-Integer Linear Programming (MILP) formulation, big-$M$ bound tightening, valid inequalities, and $O(1)$ insertion delta-evaluation mechanics used by the \texttt{routa} dynamic routing and re-optimization engine. An exact/bounded-gap branch-and-cut baseline is paired with an Adaptive Large Neighborhood Search (ALNS) repair engine under a shared rolling-horizon state model.
+\end{abstract}
+
+\section{Rolling-Horizon State \& Notation}
+Let $\mathcal{T} = [0, T_{\max}]$ denote the planning horizon and $\{t_0, t_1, \dots\}$ be discrete decision and perturbation epochs with $t_0 = 0 < t_1 < \cdots \le T_{\max}$. At epoch $\tau = t_e$, the engine operates on a snapshot $\mathcal{S}(\tau) = \bigl(\mathcal{G}(\tau), \mathcal{K}(\tau), \mathcal{L}(\tau), \bar{z}(\tau), \lambda_{\text{reassign}}\bigr)$:
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{Graph $\mathcal{G}(\tau) = (\mathcal{N}(\tau), \mathcal{E}(\tau))$:} $\mathcal{N}(\tau) = \mathcal{N}_{\text{orig}}(\tau) \cup \mathcal{N}_{\text{stop}}(\tau) \cup \mathcal{N}_{\text{dest}}(\tau)$ comprises vehicle origin anchors, service stops (baseline plus dynamic requests arriving up to $\tau$), and destination/depot anchors. $\mathcal{E}(\tau) \subseteq \mathcal{N}(\tau) \times \mathcal{N}(\tau)$ is the set of directed transitions with travel time $t^{\text{tr}}_{ij}(\tau) \ge 0$, base cost $c^{\text{edge}}_{ij}(\tau) \ge 0$, and resource consumption $r^{\text{edge}}_{ij}(\tau) \ge 0$.
+  \item \textbf{Stop Attributes:} Each stop $i \in \mathcal{N}_{\text{stop}}(\tau)$ has time window $[e_i, l_i]$, service duration $s_i \ge 0$, demand $d_i \ge 0$, deferral penalty $P_i \ge 0$, capability requirement set $\mathcal{C}^{\text{req}}_i$, and mandatory indicator $\mu_i \in \{0, 1\}$.
+  \item \textbf{Fleet $\mathcal{K}(\tau)$:} Each available vehicle $k \in \mathcal{K}(\tau)$ has origin $o_k \in \mathcal{N}_{\text{orig}}(\tau)$, destination $d_k \in \mathcal{N}_{\text{dest}}(\tau)$, earliest availability $\alpha_k(\tau)$, payload capacity $Q_k \ge 0$, resource bounds $[r^{\min}_k, R_k(\tau)]$, time-proportional resource rate $\rho^{\text{time}}_k \ge 0$, per-unit-time cost $c^{\text{time}}_k \ge 0$, and capability set $\mathcal{C}_k$. Let $\mathcal{K}_i(\tau) = \{k \in \mathcal{K}(\tau) : \mathcal{C}^{\text{req}}_i \subseteq \mathcal{C}_k \text{ and } d_i \le Q_k\}$.
+  \item \textbf{Locked Arcs \& Prior Assignments:} $\mathcal{L}(\tau) \subseteq \mathcal{K}(\tau) \times \mathcal{E}(\tau)$ is the set of committed/frozen arcs that cannot be revoked at epoch $\tau$. $\bar{z}_{ik} \in \{0, 1\}$ indicates whether stop $i$ was assigned to vehicle $k$ in the prior accepted plan, weighted by $\lambda_{\text{reassign}} \ge 0$.
+\end{itemize}
+
+\section{Decision Variables}
+For epoch $\tau$ (suppressing $\tau$ where clear):
+\begin{align}
+  x_{ijk} &\in \{0, 1\} && \forall k \in \mathcal{K},\; \forall (i,j) \in \mathcal{E}_{k}, && \text{1 if vehicle } k \text{ traverses } (i,j),\; 0 \text{ otherwise}, \\
+  y_i &\in \{0, 1\} && \forall i \in \mathcal{N}_{\text{stop}}, && \text{1 if stop } i \text{ is deferred/unassigned,\; 0 if served}, \\
+  t_{ik} &\in [e_i, l_i] && \forall k \in \mathcal{K},\; \forall i \in \mathcal{N}, && \text{service start time at node } i \text{ by vehicle } k, \\
+  r_{ik} &\in [r^{\min}_k, R_k] && \forall k \in \mathcal{K},\; \forall i \in \mathcal{N}, && \text{remaining resource level upon arrival at } i.
+\end{align}
+Let $z_{ik} = \sum_{j \in \delta^+_k(i)} x_{ijk} \in \{0, 1\}$ denote the implied assignment of stop $i$ to vehicle $k$, where $\delta^+_k(i)$ and $\delta^-_k(i)$ are the outgoing and incoming edge sets of node $i$ eligible for vehicle $k$.
+
+\section{Objective Function \& Constraints}
+
+\subsection{Objective Function}
+\begin{equation}
+  \min \; Z \;=\;
+  \underbrace{\sum_{i \in \mathcal{N}_{\text{stop}}} P_i y_i}_{\text{Deferral Penalty}}
+  \;+\;
+  \underbrace{\sum_{k \in \mathcal{K}} \sum_{(i,j) \in \mathcal{E}_k} \tilde{c}_{ijk}\, x_{ijk}}_{\text{Traversal \& Time Cost}}
+  \;+\;
+  \underbrace{\lambda_{\text{reassign}} \sum_{i \in \mathcal{N}_{\text{stop}}} \sum_{k \in \mathcal{K}_i} \bigl(1 - \bar{z}_{ik}\bigr)\, z_{ik}}_{\text{Reassignment Churn Cost}}
+\end{equation}
+where $\tilde{c}_{ijk} = c^{\text{edge}}_{ij} + c^{\text{time}}_k\, t^{\text{tr}}_{ij}$ combines arc cost and travel-time-proportional operating cost, and $(1 - \bar{z}_{ik})z_{ik}$ penalizes assigning stop $i$ to a vehicle $k$ that did not previously serve it.
+
+\subsection{Constraints}
+\begin{align}
+  \sum_{k \in \mathcal{K}_i} \sum_{j \in \delta^+_k(i)} x_{ijk} + y_i &= 1 && \forall i \in \mathcal{N}_{\text{stop}}, \label{eq:cover} \\
+  y_i &= 0 && \forall i \in \mathcal{N}_{\text{stop}} : \mu_i = 1, \label{eq:mandatory} \\
+  \sum_{j \in \delta^+_k(o_k)} x_{o_k j k} &\le 1 && \forall k \in \mathcal{K}, \label{eq:origin} \\
+  \sum_{i \in \delta^-_k(j)} x_{ijk} - \sum_{l \in \delta^+_k(j)} x_{jlk} &= 0 && \forall k \in \mathcal{K},\; \forall j \in \mathcal{N}_{\text{stop}}, \label{eq:flow} \\
+  t_{o_k k} &\ge \max\bigl(\alpha_k, e_{o_k}\bigr) && \forall k \in \mathcal{K}, \label{eq:avail} \\
+  t_{ik} + s_i + t^{\text{tr}}_{ij} - M^t_{ijk}\bigl(1 - x_{ijk}\bigr) &\le t_{jk} && \forall k \in \mathcal{K},\; \forall (i,j) \in \mathcal{E}_k, \label{eq:tw_prop} \\
+  \sum_{i \in \mathcal{N}_{\text{stop}}} d_i \sum_{j \in \delta^+_k(i)} x_{ijk} &\le Q_k && \forall k \in \mathcal{K}, \label{eq:cap} \\
+  r_{o_k k} &= R_k && \forall k \in \mathcal{K}, \label{eq:res_init} \\
+  r_{jk} - r_{ik} + \gamma_{ijk} &\le M^r_{ijk}\bigl(1 - x_{ijk}\bigr) && \forall k \in \mathcal{K},\; \forall (i,j) \in \mathcal{E}_k, \label{eq:res_prop} \\
+  x_{ijk} &= 1 && \forall (k, i, j) \in \mathcal{L}, \label{eq:lock}
+\end{align}
+where $\gamma_{ijk} = r^{\text{edge}}_{ij} + \rho^{\text{time}}_k\, t^{\text{tr}}_{ij}$ is the total resource expenditure along edge $(i,j)$ for vehicle $k$.
+
+\section{Big-$M$ Tightening \& Valid Inequalities}
+
+\begin{proposition}[Tightened Temporal and Resource Big-$M$]
+For vehicle $k$ and edge $(i,j) \in \mathcal{E}_k$ with finite upper bound $\bar{l}_i = \min(l_i, T_{\max})$, valid (non-relaxing) big-$M$ constants in \eqref{eq:tw_prop} and \eqref{eq:res_prop} are:
+\begin{equation}
+  M^t_{ijk} \;=\; \max\Bigl(0,\; \bar{l}_i + s_i + t^{\text{tr}}_{ij} - e_j\Bigr), \qquad
+  M^r_{ijk} \;=\; \max\Bigl(0,\; \bigl(R_k - r^{\min}_k\bigr) + \gamma_{ijk}\Bigr).
+\end{equation}
+\end{proposition}
+\begin{proof}
+When $x_{ijk} = 1$, both right-hand sides vanish, reducing \eqref{eq:tw_prop} to $t_{ik} + s_i + t^{\text{tr}}_{ij} \le t_{jk}$ and \eqref{eq:res_prop} to $r_{jk} \le r_{ik} - \gamma_{ijk}$. When $x_{ijk} = 0$, the left-hand side of \eqref{eq:tw_prop} is at most $\bar{l}_i + s_i + t^{\text{tr}}_{ij}$ while $t_{jk} \ge e_j$, so $(l_i + s_i + t^{\text{tr}}_{ij}) - e_j \le M^t_{ijk}$ ensures the constraint is never violated. Similarly, $r_{jk} - r_{ik} + \gamma_{ijk} \le (R_k - r^{\min}_k) + \gamma_{ijk} = M^r_{ijk}$ holds whenever $r_{jk}, r_{ik} \in [r^{\min}_k, R_k]$ and $\gamma_{ijk} \ge 0$.
+\end{proof}
+
+\noindent \textbf{Valid Inequalities for Branch-and-Cut:}
+\begin{itemize}[leftmargin=2em]
+  \item \emph{Infeasible-edge elimination:} Any edge $(i,j) \in \mathcal{E}_k$ with $\max(\alpha_k, e_i) + s_i + t^{\text{tr}}_{ij} > l_j$ or $R_k - \gamma_{ijk} < r^{\min}_k$ can be pre-filtered prior to model generation.
+  \item \emph{Subset capacity / reachability cuts:} For any subset $S \subseteq \mathcal{N}_{\text{stop}}$ with $\sum_{i \in S} d_i > Q_k$, at most $|S| - 1$ edges of $S \times S$ can be selected by vehicle $k$: $\sum_{i \in S}\sum_{j \in S \setminus \{i\}} x_{ijk} \le |S| - 1$.
+\end{itemize}
+
+\section{$O(1)$ Insertion Delta Evaluation in ALNS}
+For a route $\pi = (n_0, n_1, \dots, n_m)$ on vehicle $k$ (with $n_0 = o_k$ and $n_m = d_k$), \texttt{DeltaEvaluator} precomputes in $O(m)$ time:
+\begin{align}
+  a_p &= \max\bigl(a_{p-1} + s_{n_{p-1}} + t^{\text{tr}}_{n_{p-1}, n_p},\; e_{n_p}\bigr), \quad a_0 = \max(\alpha_k, e_{n_0}), \\
+  b_m &= l_{n_m}, \qquad b_p = \min\bigl(l_{n_p},\; b_{p+1} - t^{\text{tr}}_{n_p, n_{p+1}} - s_{n_p}\bigr) \quad (p = m-1, \dots, 0), \\
+  u_p &= \sum_{q=1}^{p} \gamma_{n_{q-1}, n_q, k}, \qquad \Delta^{\text{res}}_p = \min_{q \ge p} \Bigl(\bigl(R_k - u_q\bigr) - r^{\min}_k\Bigr).
+\end{align}
+Inserting an eligible stop $v$ at index $p \in \{1, \dots, m-1\}$ is feasible in $O(1)$ time iff:
+\begin{enumerate}[leftmargin=2em]
+  \item $\text{load}(\pi) + d_v \le Q_k$,
+  \item $a^{\text{new}}_v = \max\bigl(a_{p-1} + s_{n_{p-1}} + t^{\text{tr}}_{n_{p-1}, v},\; e_v\bigr) \le l_v$,
+  \item $a^{\text{new}}_{n_p} = a^{\text{new}}_v + s_v + t^{\text{tr}}_{v, n_p} \le b_p$ (guaranteed no downstream time-window cascade),
+  \item $(R_k - (u_{p-1} + \gamma_{n_{p-1}, v, k})) \ge r^{\min}_k$ and $\Delta^{\text{res}}_p \ge (\gamma_{n_{p-1}, v, k} + \gamma_{v, n_p, k}) - \gamma_{n_{p-1}, n_p, k}$.
+\end{enumerate}
+When feasible, the exact objective change is:
+\begin{equation}
+  \Delta Z \;=\; \bigl(\tilde{c}_{n_{p-1}, v, k} + \tilde{c}_{v, n_p, k} - \tilde{c}_{n_{p-1}, n_p, k}\bigr)
+  \;+\; \lambda_{\text{reassign}}\bigl(1 - \bar{z}_{vk}\bigr)
+  \;-\; P_v.
+\end{equation}
+
+\section{Benchmarking Metrics}
+Let $Z_{\text{UB}}$ denote the incumbent objective and $Z_{\text{LB}}$ denote a valid dual lower bound (from LP relaxation or MILP dual bound). The relative optimality gap is:
+\begin{equation}
+  \text{Gap (\%)} \;=\; 100 \times \frac{Z_{\text{UB}} - Z_{\text{LB}}}{\max\bigl(\epsilon,\; |Z_{\text{UB}}|\bigr)}, \qquad \epsilon = 10^{-9}.
+\end{equation}
+For dynamic rolling-horizon runs, solvers are evaluated jointly on \emph{anytime objective $Z(t)$}, \emph{unassigned/deferred penalty}, \emph{reassignment churn count}, and \emph{wall-clock solve latency (ms)}.
+
+\end{document}

@@ -1,4 +1,4 @@
-# OptiProject
+# Dynamic Routing Engine
 
 Technical documentation, API reference, and UML architecture diagrams.
 

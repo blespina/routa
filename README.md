@@ -1,6 +1,39 @@
-# OptiProject
+# Dynamic Routing Engine
 
-Modular scientific Python project designed for numerical computation and optimization under an Ubuntu environment. It features an architecture driven by an autonomous agent following a strict TDD methodology.
+A modular, production-structured Python engine for **Dynamic Multi-Depot Vehicle Routing and Scheduling with Time Windows, Resource/Capacity Bounds, and Reassignment Control (`D-MDVRPTW`)**.
+
+Built to pair **Operations Research rigor** (exact / bounded-gap MILP with tightened big-$M$ bounds, warm-starting, and optimality-gap certification) with **clean software engineering**.
+
+---
+
+## Problem Formulation & Literature Scope
+
+At rolling-horizon epochs $t_e \in \{t_1, t_2, \dots\}$ over planning horizon $\mathcal{T} = [0, T_{\max}]$, available vehicles $V_k(t_e)$ operate over a directed graph $G = (N, E)$ subject to dynamic stop requests $N_{\text{new}}(t_e)$, edge travel-time/cost perturbations, vehicle outages, and locked arcs $\mathcal{L}(t_e)$.
+
+### Decision Variables
+- $x_{ijk} \in \{0, 1\}$: $1$ if vehicle $k$ traverses directed edge $(i, j) \in E$, $0$ otherwise.
+- $y_i \in \{0, 1\}$: $1$ if stop $i \in N(t_e)$ is deferred/unassigned (with $y_i = 0$ enforced for mandatory stops), $0$ otherwise.
+- $t_{ik} \ge 0$: Service start time at node $i \in N$ by vehicle $k$.
+- $r_{ik} \in [r_{\min,k}, R_k(t_e)]$: Remaining resource/endurance level of vehicle $k$ upon arrival at node $i$.
+
+### Objective Function
+$$\min Z = \sum_{i \in N(t_e)} P_i y_i + \sum_{k} \sum_{(i,j) \in E} c_{ijk} x_{ijk} + \lambda_{\text{reassign}} \sum_{k} \sum_{i \in N_{\text{prev}}} \mathbb{I}(z_{ik} \neq \bar{z}_{ik})$$
+
+### Core Constraints
+1. **Stop Coverage or Penalized Deferral:**
+   $$\sum_{k} \sum_{j \in \delta^+(i)} x_{ijk} + y_i = 1 \quad \forall i \in N(t_e)$$
+2. **Flow Conservation & Fleet Availability:**
+   $$\sum_{j \in \delta^+(o_k)} x_{o_k j k} \le 1, \quad \sum_{i \in \delta^-(j)} x_{ijk} - \sum_{l \in \delta^+(j)} x_{jlk} = 0 \quad \forall k, \; \forall j \in N(t_e)$$
+3. **Time-Window Propagation & Service Bounds:**
+   $$t_{ik} + s_i + \tau_{ijk}(t_e) - M_{ijk}^t (1 - x_{ijk}) \le t_{jk}, \quad e_i \le t_{ik} \le l_i \quad \forall k, \; \forall (i,j) \in E$$
+4. **Capacity & Resource / Endurance Consumption:**
+   $$\sum_{i} d_i \sum_{j \in \delta^+(i)} x_{ijk} \le Q_k, \quad r_{jk} - r_{ik} \le M_{ijk}^r (1 - x_{ijk}) - \gamma_{ijk} \quad \forall k, \; \forall (i,j) \in E$$
+5. **Locked Horizon Arcs:**
+   $$x_{ijk} = 1 \quad \forall (i, j, k) \in \mathcal{L}(t_e)$$
+
+Complete mathematical derivations, valid inequalities, big-$M$ tightening, and ALNS operator mechanics live in [`docs/math_formulation.tex`](docs/math_formulation.tex).
+
+---
 
 ## Project Structure
 
@@ -41,3 +74,7 @@ The project uses `Make` to simplify running common tasks:
   ```bash
   make clean
   ```
+
+
+
+
