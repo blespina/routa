@@ -50,6 +50,36 @@ Complete mathematical derivations, valid inequalities, big-$M$ tightening, and A
 └── Makefile         # Utility project commands
 ```
 
+## System Architecture & Component Interaction
+
+The following high-level diagram illustrates how the User Interface (UI), Input/Output (I/O), and Core Models interact within the engine:
+
+```mermaid
+flowchart TD
+    subgraph UI [UI / Client Layer]
+        CLI[Command Line / Client Interface]
+    end
+
+    subgraph IO [I/O Layer]
+        Loader[Data Loaders / Instance Parsers]
+        Exporter[Results Exporter / Reports]
+    end
+
+    subgraph Models [Models & Core Engine]
+        Pydantic[Pydantic Config & Schemas]
+        Solver[D-MDVRPTW Optimization Solver]
+        ALNS[ALNS / Exact Heuristics]
+    end
+
+    CLI -->|Triggers Run & Config| Pydantic
+    CLI -->|Requests Data| Loader
+    Loader -->|Parsed Instances| Solver
+    Pydantic -->|Parameters| Solver
+    Solver <-->|Iterative Search| ALNS
+    Solver -->|Solution & Metrics| Exporter
+    Exporter -->|Rendered Output / Files| CLI
+```
+
 ## Key Commands
 
 The project uses `Make` to simplify running common tasks:
