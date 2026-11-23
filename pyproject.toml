@@ -1,10 +1,11 @@
 [project]
-name = "Dynamic Routing Engine"
+name = "dynamic-routing-engine"
 version = "0.1.0"
 description = "Modular scientific Python project"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+    "pydantic>=2.0.0",
 ]
 
 [project.optional-dependencies]

@@ -1,12 +1,38 @@
 {
-  "$schema": "https://opencode.ai/schema.json",
-  "version": "1.0",
-  "inference": {
-    "provider": "local",
-    "temperature": 0.2,
-    "max_tokens": 4096
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "google": {
+      "apiKey": "{env:GEMINI_API_KEY}"
+    }
   },
-  "agent": {
-    "guidelines": "AGENTS.md"
+  "agents": {
+    "plan": {
+      "model": "google/gemini-4-neon",
+      "fallback_models": [
+        "google/gemini-4-carbon",
+        "google/gemini-3.1-pro-preview"
+      ],
+      "instructions": "AGENTS.md",
+      "temperature": 0.3,
+      "reasoning_effort": "high",
+      "limit": {
+        "context": 128000,
+        "output": 32768
+      }
+    },
+    "build": {
+      "model": "google/gemini-4-hydrogen",
+      "fallback_models": [
+        "google/gemini-3.8-flash",
+        "google/gemini-3.5-flash-lite"
+      ],
+      "instructions": "AGENTS.md",
+      "temperature": 0.1,
+      "reasoning_effort": "low",
+      "limit": {
+        "context": 64000,
+        "output": 16384
+      }
+    }
   }
 }

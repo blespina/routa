@@ -16,6 +16,8 @@ class SolverConfig(BaseModel):
         Maximum execution time limit in seconds.
     random_seed : int, optional
         Random seed for reproducibility.
+    mip_rel_gap : float, optional
+        MIP relative optimality gap tolerance for exact solvers.
     algorithm_params : Dict[str, Any], optional
         Additional algorithm-specific tuning parameters.
     """
@@ -23,6 +25,7 @@ class SolverConfig(BaseModel):
     max_iterations: int = 100
     time_limit: float = 60.0
     random_seed: int = 42
+    mip_rel_gap: float = 1e-4
     algorithm_params: Dict[str, Any] = Field(default_factory=dict)
 
 

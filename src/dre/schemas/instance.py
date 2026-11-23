@@ -42,10 +42,12 @@ class Node(BaseModel):
     time_window: Tuple[float, float] = (0.0, 1000.0)
     service_time: float = 0.0
     node_type: NodeType = NodeType.CUSTOMER
+    deferral_penalty: float = 1000.0
+    is_mandatory: bool = True
 
 
 class Vehicle(BaseModel):
-    """Represents a vehicle specification in the routing fleet.
+    r"""Represents a vehicle specification in the routing fleet.
 
     Parameters
     ----------
@@ -57,12 +59,24 @@ class Vehicle(BaseModel):
         ID of the starting/ending depot for the vehicle.
     max_route_duration : float, optional
         Maximum allowable duration for a route assigned to this vehicle.
+    resource_min : float, optional
+        Minimum resource/endurance level $r^{\min}_k$.
+    resource_max : float, optional
+        Maximum resource/endurance level $R_k$.
+    time_cost_rate : float, optional
+        Time-proportional operating cost rate $c^{\text{time}}_k$.
+    time_proportional_resource_rate : float, optional
+        Time-proportional resource consumption rate $\rho^{\text{time}}_k$.
     """
 
     id: int
     capacity: float
     depot_id: int
     max_route_duration: float = 1000.0
+    resource_min: float = 0.0
+    resource_max: float = 1000.0
+    time_cost_rate: float = 0.0
+    time_proportional_resource_rate: float = 0.0
 
 
 class RoutingInstance(BaseModel):
@@ -80,6 +94,10 @@ class RoutingInstance(BaseModel):
         Pre-assigned or locked arcs $\mathcal{L}(\tau)$ that cannot be modified.
     time_horizon : float, optional
         Planning time horizon limit.
+    reassignment_weight : float, optional
+        Weight $\lambda_{\text{reassign}}$ for reassignment churn cost.
+    prior_assignments : Dict[int, int], optional
+        Mapping of stop ID to prior vehicle ID ($\bar{z}_{ik}$).
     """
 
     instance_id: str
@@ -87,3 +105,5 @@ class RoutingInstance(BaseModel):
     vehicles: Dict[int, Vehicle] = Field(default_factory=dict)
     locked_arcs: List[Tuple[int, int]] = Field(default_factory=list)
     time_horizon: float = 1000.0
+    reassignment_weight: float = 0.0
+    prior_assignments: Dict[int, int] = Field(default_factory=dict)
