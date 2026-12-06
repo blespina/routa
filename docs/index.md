@@ -6,7 +6,16 @@ Technical documentation, API reference, and UML architecture diagrams.
 
 ```mermaid
 classDiagram
-    class Solver {
+    class BaseSolver {
         +solve()
     }
+    class GreedyHeuristicSolver
+    class BranchAndCutSolver
+    class ALNSSolver
+    BaseSolver <|-- GreedyHeuristicSolver
+    BaseSolver <|-- BranchAndCutSolver
+    BaseSolver <|-- ALNSSolver
 ```
+
+See [ALNS](alns.md) for the adaptive large neighborhood search solver, its
+operators, configuration, and diagnostics.

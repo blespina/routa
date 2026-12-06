@@ -65,6 +65,10 @@ class SolutionMetrics(BaseModel):
         Whether the solution satisfies all constraints.
     computation_time : float, optional
         Time taken by the solver in seconds.
+    objective_value : float, optional
+        Objective function value of the solution.
+    deferred_count : int, optional
+        Number of optional customers left deferred/unassigned.
     """
 
     total_distance: float = 0.0
@@ -72,6 +76,8 @@ class SolutionMetrics(BaseModel):
     total_wait_time: float = 0.0
     is_feasible: bool = False
     computation_time: float = 0.0
+    objective_value: float = 0.0
+    deferred_count: int = 0
 
 
 class RoutingSolution(BaseModel):
@@ -87,9 +93,15 @@ class RoutingSolution(BaseModel):
         Evaluation metrics for the solution.
     solver_name : str
         Name or identifier of the solver that generated the solution.
+    deferred_customers : List[int], optional
+        IDs of optional customers left deferred/unassigned.
+    algorithm_stats : Dict[str, Any], optional
+        Solver-specific diagnostic statistics.
     """
 
     instance_id: str
     routes: List[RouteAssignment] = Field(default_factory=list)
     metrics: SolutionMetrics = Field(default_factory=SolutionMetrics)
     solver_name: str = "UnknownSolver"
+    deferred_customers: List[int] = Field(default_factory=list)
+    algorithm_stats: Dict[str, Any] = Field(default_factory=dict)

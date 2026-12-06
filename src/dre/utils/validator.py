@@ -2,6 +2,12 @@
 
 from dre.schemas.instance import NodeType, RoutingInstance
 from dre.schemas.solution import RoutingSolution
+from dre.utils.preprocessor import (
+    calculate_edge_resource_consumption,
+    calculate_travel_time,
+)
+
+_RESOURCE_TOLERANCE = 1e-9
 
 
 def verify_solution_feasibility(
@@ -10,10 +16,11 @@ def verify_solution_feasibility(
     """Verify whether a routing solution satisfies all instance constraints and feasibility rules.
 
     Checks performed:
-    1. Mandatory customer stops coverage.
+    1. Mandatory customer stops coverage (optional customers may be deferred).
     2. Vehicle capacity bounds at every step.
     3. Time window constraints (arrival <= latest time window bound).
-    4. Locked arcs compliance (all arcs in instance.locked_arcs must be present in routes).
+    4. Resource endurance bounds (remaining resource never below its minimum).
+    5. Locked arcs compliance (all arcs in instance.locked_arcs must be present in routes).
 
     Parameters
     ----------
@@ -27,9 +34,9 @@ def verify_solution_feasibility(
     bool
         True if the solution is entirely feasible, False otherwise.
     """
-    customers = {
+    required_customers = {
         n.id for n in instance.nodes.values()
-        if n.node_type == NodeType.CUSTOMER
+        if n.node_type == NodeType.CUSTOMER and n.is_mandatory
     }
     visited_customers = set()
 
@@ -53,6 +60,7 @@ def verify_solution_feasibility(
             return False
 
         current_load = 0.0
+        remaining_resource = vehicle.resource_max
 
         if len(route) != len(arrival_times) or len(route) != len(departure_times):
             return False
@@ -65,7 +73,16 @@ def verify_solution_feasibility(
             if u not in instance.nodes or v not in instance.nodes:
                 return False
 
+            node_u = instance.nodes[u]
             node_v = instance.nodes[v]
+
+            travel_time = calculate_travel_time(node_u, node_v)
+            remaining_resource -= calculate_edge_resource_consumption(
+                node_u, node_v, vehicle, travel_time
+            )
+            if remaining_resource < vehicle.resource_min - _RESOURCE_TOLERANCE:
+                return False
+
             if node_v.node_type == NodeType.CUSTOMER:
                 visited_customers.add(v)
                 current_load += node_v.demand
@@ -79,7 +96,7 @@ def verify_solution_feasibility(
         if arrival_times[-1] - arrival_times[0] > vehicle.max_route_duration:
             return False
 
-    if not customers.issubset(visited_customers):
+    if not required_customers.issubset(visited_customers):
         return False
 
     for arc in instance.locked_arcs:

@@ -72,6 +72,34 @@ def test_schema_serialization() -> None:
     assert reconstructed_sol.routes[0].route == [0, 1, 0]
 
 
+def test_solution_diagnostics_schema_defaults_and_roundtrip() -> None:
+    """Test backward-compatible diagnostics fields serialize and deserialize."""
+    metrics = SolutionMetrics()
+    assert metrics.objective_value == 0.0
+    assert metrics.deferred_count == 0
+
+    default_solution = RoutingSolution(instance_id="diagnostics_inst")
+    assert default_solution.deferred_customers == []
+    assert default_solution.algorithm_stats == {}
+
+    solution = RoutingSolution(
+        instance_id="diagnostics_inst",
+        metrics=SolutionMetrics(
+            objective_value=12.5,
+            deferred_count=2,
+        ),
+        solver_name="ALNSSolver",
+        deferred_customers=[4, 5],
+        algorithm_stats={"iterations": 7, "termination": "max_iterations"},
+    )
+    reconstructed = RoutingSolution.model_validate(solution.model_dump())
+
+    assert reconstructed.metrics.objective_value == 12.5
+    assert reconstructed.metrics.deferred_count == 2
+    assert reconstructed.deferred_customers == [4, 5]
+    assert reconstructed.algorithm_stats["iterations"] == 7
+
+
 def test_greedy_heuristic_solver() -> None:
     """Test GreedyHeuristicSolver inherits from BaseSolver and produces solution."""
     node0 = Node(

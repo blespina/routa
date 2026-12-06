@@ -80,6 +80,46 @@ flowchart TD
     Exporter -->|Rendered Output / Files| CLI
 ```
 
+## Solvers
+
+All solvers implement the common `BaseSolver` interface defined in
+`src/dre/solvers/base.py`.
+
+| Solver | Strategy |
+| --- | --- |
+| `GreedyHeuristicSolver` | Fast constructive greedy heuristic. |
+| `BranchAndCutSolver` | Exact / bounded-gap MILP using Pyomo and HiGHS. |
+| `ALNSSolver` | Adaptive Large Neighborhood Search with destroy/repair operators, locked-arc preservation, optional-customer deferral, and simulated annealing acceptance. |
+
+### ALNS Example
+
+```python
+from dre.schemas.solution import SolverConfig
+from dre.solvers import ALNSSolver
+
+solution = ALNSSolver().solve(
+    instance,
+    SolverConfig(
+        max_iterations=500,
+        time_limit=30.0,
+        random_seed=7,
+        algorithm_params={
+            "destroy_operators": ["random", "worst", "shaw", "route"],
+            "repair_operators": ["greedy", "regret2"],
+            "max_removal_fraction": 0.3,
+            "segment_length": 25,
+        },
+    ),
+)
+
+print(solution.metrics.objective_value)
+print(solution.deferred_customers)
+print(solution.algorithm_stats["iterations"])
+```
+
+See [`docs/alns.md`](docs/alns.md) for the algorithm specification, operator
+table, configuration keys, and diagnostics.
+
 ## Key Commands
 
 The project uses `Make` to simplify running common tasks:

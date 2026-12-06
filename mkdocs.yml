@@ -1,4 +1,9 @@
 site_name: "Dynamic Routing Engine Documentation"
+
+nav:
+  - Home: index.md
+  - ALNS: alns.md
+
 theme:
   name: material
   features:
