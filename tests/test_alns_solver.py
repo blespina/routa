@@ -2,10 +2,10 @@
 
 import pytest
 
-from dre.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
-from dre.schemas.solution import RoutingSolution, SolverConfig
-from dre.solvers import ALNSSolver
-from dre.solvers.base import BaseSolver
+from routa.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
+from routa.schemas.solution import RoutingSolution, SolverConfig
+from routa.solvers import ALNSSolver
+from routa.solvers.base import BaseSolver
 
 
 def _depot(node_id: int = 0, time_window: tuple[float, float] = (0.0, 200.0)) -> Node:

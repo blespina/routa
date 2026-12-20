@@ -2,8 +2,8 @@
 
 from abc import ABC, abstractmethod
 
-from dre.schemas.instance import RoutingInstance
-from dre.schemas.solution import RoutingSolution, SolverConfig
+from routa.schemas.instance import RoutingInstance
+from routa.schemas.solution import RoutingSolution, SolverConfig
 
 
 class BaseSolver(ABC):

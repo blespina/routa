@@ -1,10 +1,10 @@
 """Unit tests for exact BranchAndCutSolver using Pyomo and HiGHS."""
 
-from dre.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
-from dre.schemas.solution import SolverConfig
-from dre.solvers.base import BaseSolver
-from dre.solvers.branch_and_cut_solver import BranchAndCutSolver
-from dre.utils.validator import verify_solution_feasibility
+from routa.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
+from routa.schemas.solution import SolverConfig
+from routa.solvers.base import BaseSolver
+from routa.solvers.branch_and_cut_solver import BranchAndCutSolver
+from routa.utils.validator import verify_solution_feasibility
 
 
 def test_branch_and_cut_solver_basic() -> None:

@@ -10,17 +10,17 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from dre.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
-from dre.schemas.solution import (
+from routa.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
+from routa.schemas.solution import (
     RouteAssignment,
     RoutingSolution,
     SolutionMetrics,
     SolverConfig,
 )
-from dre.solvers.base import BaseSolver
-from dre.solvers.greedy_heuristic_solver import GreedyHeuristicSolver
-from dre.utils.preprocessor import calculate_travel_time
-from dre.utils.validator import verify_solution_feasibility
+from routa.solvers.base import BaseSolver
+from routa.solvers.greedy_heuristic_solver import GreedyHeuristicSolver
+from routa.utils.preprocessor import calculate_travel_time
+from routa.utils.validator import verify_solution_feasibility
 
 _TIME_TOLERANCE = 1e-9
 _RESOURCE_TOLERANCE = 1e-9

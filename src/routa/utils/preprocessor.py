@@ -3,7 +3,7 @@ r"""Pre-processing, infeasible edge filtering, and tightened Big-$M$ calculation
 import math
 from typing import Dict, List, Tuple
 
-from dre.schemas.instance import RoutingInstance
+from routa.schemas.instance import RoutingInstance
 
 
 def calculate_travel_time(node_i, node_j) -> float:

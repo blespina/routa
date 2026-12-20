@@ -4,9 +4,9 @@ import random
 
 import pytest
 
-from dre.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
-from dre.schemas.solution import SolverConfig
-from dre.solvers.alns_solver import (
+from routa.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
+from routa.schemas.solution import SolverConfig
+from routa.solvers.alns_solver import (
     DESTROY_REGISTRY,
     REPAIR_REGISTRY,
     ALNSConfig,

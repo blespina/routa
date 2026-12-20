@@ -2,9 +2,9 @@
 
 import pytest
 
-from dre.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
-from dre.schemas.solution import RouteAssignment, RoutingSolution, SolutionMetrics
-from dre.utils.validator import verify_solution_feasibility
+from routa.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
+from routa.schemas.solution import RouteAssignment, RoutingSolution, SolutionMetrics
+from routa.utils.validator import verify_solution_feasibility
 
 
 @pytest.fixture

@@ -1,8 +1,8 @@
 """Independent solution feasibility validator for routing engine."""
 
-from dre.schemas.instance import NodeType, RoutingInstance
-from dre.schemas.solution import RoutingSolution
-from dre.utils.preprocessor import (
+from routa.schemas.instance import NodeType, RoutingInstance
+from routa.schemas.solution import RoutingSolution
+from routa.utils.preprocessor import (
     calculate_edge_resource_consumption,
     calculate_travel_time,
 )

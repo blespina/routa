@@ -1,5 +1,5 @@
 [project]
-name = "dynamic-routing-engine"
+name = "routa"
 version = "0.1.0"
 description = "Modular scientific Python project"
 readme = "README.md"
