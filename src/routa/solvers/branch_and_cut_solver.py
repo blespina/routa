@@ -5,22 +5,22 @@ from typing import Dict, List
 
 import pyomo.environ as pyo
 
-from dre.schemas.instance import NodeType, RoutingInstance
-from dre.schemas.solution import (
+from routa.schemas.instance import NodeType, RoutingInstance
+from routa.schemas.solution import (
     RouteAssignment,
     RoutingSolution,
     SolutionMetrics,
     SolverConfig,
 )
-from dre.solvers.base import BaseSolver
-from dre.utils.preprocessor import (
+from routa.solvers.base import BaseSolver
+from routa.utils.preprocessor import (
     calculate_edge_resource_consumption,
     calculate_travel_time,
     compute_big_m_r,
     compute_big_m_t,
     get_feasible_vehicle_arcs,
 )
-from dre.utils.validator import verify_solution_feasibility
+from routa.utils.validator import verify_solution_feasibility
 
 
 class BranchAndCutSolver(BaseSolver):

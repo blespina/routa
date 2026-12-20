@@ -1,4 +1,4 @@
-# Dynamic Routing Engine
+# Routa
 
 A modular, production-structured Python engine for **Dynamic Multi-Depot Vehicle Routing and Scheduling with Time Windows, Resource/Capacity Bounds, and Reassignment Control (`D-MDVRPTW`)**.
 
@@ -83,7 +83,7 @@ flowchart TD
 ## Solvers
 
 All solvers implement the common `BaseSolver` interface defined in
-`src/dre/solvers/base.py`.
+`src/routa/solvers/base.py`.
 
 | Solver | Strategy |
 | --- | --- |
@@ -94,8 +94,8 @@ All solvers implement the common `BaseSolver` interface defined in
 ### ALNS Example
 
 ```python
-from dre.schemas.solution import SolverConfig
-from dre.solvers import ALNSSolver
+from routa.schemas.solution import SolverConfig
+from routa.solvers import ALNSSolver
 
 solution = ALNSSolver().solve(
     instance,

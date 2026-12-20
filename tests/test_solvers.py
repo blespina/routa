@@ -1,14 +1,14 @@
 """Unit tests for Routing schemas and GreedyHeuristicSolver."""
 
-from dre.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
-from dre.schemas.solution import (
+from routa.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
+from routa.schemas.solution import (
     RouteAssignment,
     RoutingSolution,
     SolutionMetrics,
     SolverConfig,
 )
-from dre.solvers.base import BaseSolver
-from dre.solvers.greedy_heuristic_solver import GreedyHeuristicSolver
+from routa.solvers.base import BaseSolver
+from routa.solvers.greedy_heuristic_solver import GreedyHeuristicSolver
 
 
 def test_schema_serialization() -> None:

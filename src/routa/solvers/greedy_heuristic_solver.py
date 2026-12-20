@@ -3,15 +3,15 @@
 import math
 import time
 
-from dre.schemas.instance import Node, NodeType, RoutingInstance
-from dre.schemas.solution import (
+from routa.schemas.instance import Node, NodeType, RoutingInstance
+from routa.schemas.solution import (
     RouteAssignment,
     RoutingSolution,
     SolutionMetrics,
     SolverConfig,
 )
-from dre.solvers.base import BaseSolver
-from dre.utils.validator import verify_solution_feasibility
+from routa.solvers.base import BaseSolver
+from routa.utils.validator import verify_solution_feasibility
 
 
 class GreedyHeuristicSolver(BaseSolver):
