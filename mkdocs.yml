@@ -3,6 +3,7 @@ site_name: "Routa Documentation"
 nav:
   - Home: index.md
   - ALNS: alns.md
+  - Transport Contracts: contracts.md
 
 theme:
   name: material

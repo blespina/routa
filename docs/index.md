@@ -19,3 +19,7 @@ classDiagram
 
 See [ALNS](alns.md) for the adaptive large neighborhood search solver, its
 operators, configuration, and diagnostics.
+
+See [Transport Contracts](contracts.md) for the immutable snapshot, plan, step
+result, audit, error, and envelope contracts, canonical digests, and published
+JSON Schema policy.

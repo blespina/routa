@@ -1,8 +1,9 @@
-.PHONY: test lint clean docs-build docs-serve pdf
+.PHONY: test lint clean docs-build docs-serve pdf schema schema-check
 
 DOCS_DIR := docs
 TEX_SRC  := $(DOCS_DIR)/math_formulation.tex
 PDF_OUT  := $(DOCS_DIR)/math_formulation.pdf
+SCHEMA_FILE := schemas/transport-v1.schema.json
 
 test:
 	pytest
@@ -21,6 +22,12 @@ docs-build:
 
 docs-serve:
 	mkdocs serve
+
+schema:
+	python -m routa.io.schema --output $(SCHEMA_FILE)
+
+schema-check:
+	python -m routa.io.schema --check --output $(SCHEMA_FILE)
 
 clean:
 	latexmk -C -outdir=$(DOCS_DIR) $(TEX_SRC) 2>/dev/null || rm -f $(DOCS_DIR)/*.aux $(DOCS_DIR)/*.log $(DOCS_DIR)/*.fls $(DOCS_DIR)/*.fdb_latexmk $(DOCS_DIR)/*.out $(PDF_OUT)

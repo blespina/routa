@@ -120,6 +120,9 @@ print(solution.algorithm_stats["iterations"])
 See [`docs/alns.md`](docs/alns.md) for the algorithm specification, operator
 table, configuration keys, and diagnostics.
 
+See [`docs/contracts.md`](docs/contracts.md) for the transport DTOs,
+validation ownership, canonical digests, and JSON Schema publication rules.
+
 ## Key Commands
 
 The project uses `Make` to simplify running common tasks:
@@ -139,6 +142,11 @@ The project uses `Make` to simplify running common tasks:
 - **Serve documentation locally:**
   ```bash
   make docs-serve
+  ```
+- **Regenerate or check the transport JSON Schema artifact:**
+  ```bash
+  make schema
+  make schema-check
   ```
 - **Clean temporary compilation files:**
   ```bash

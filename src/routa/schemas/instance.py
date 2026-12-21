@@ -107,3 +107,125 @@ class RoutingInstance(BaseModel):
     time_horizon: float = 1000.0
     reassignment_weight: float = 0.0
     prior_assignments: Dict[int, int] = Field(default_factory=dict)
+
+
+class InstanceViolation(str, Enum):
+    """Machine-readable categories for relational routing instance failures."""
+
+    DUPLICATE_NODE_ID = "duplicate_node_id"
+    DUPLICATE_VEHICLE_ID = "duplicate_vehicle_id"
+    DUPLICATE_PRIOR_ASSIGNMENT = "duplicate_prior_assignment"
+    NODE_ID_MISMATCH = "node_id_mismatch"
+    VEHICLE_ID_MISMATCH = "vehicle_id_mismatch"
+    UNKNOWN_DEPOT = "unknown_depot"
+    DEPOT_NOT_DEPOT = "depot_not_depot"
+    INVALID_LOCK_ENDPOINT = "invalid_lock_endpoint"
+    LOCK_SELF_LOOP = "lock_self_loop"
+    LOCK_CONFLICT = "lock_conflict"
+    DANGLING_PRIOR_ASSIGNMENT = "dangling_prior_assignment"
+    UNKNOWN_PRIOR_VEHICLE = "unknown_prior_vehicle"
+
+
+class InstanceValidationError(ValueError):
+    """Raised when a routing instance violates a relational invariant.
+
+    Parameters
+    ----------
+    violation : InstanceViolation
+        Machine-readable violation category.
+    message : str
+        Internal diagnostic message; callers must not expose it publicly.
+    """
+
+    def __init__(self, violation: InstanceViolation, message: str) -> None:
+        super().__init__(message)
+        self.violation = violation
+
+
+def validate_instance_relations(instance: RoutingInstance) -> None:
+    """Validate relational invariants owned by the routing instance domain.
+
+    The checks cover entity key/identifier consistency, depot references, locked
+    arc endpoints and conflicts, and prior assignment references. Feasibility
+    constraints such as capacity, time windows, and resource endurance belong
+    to solvers and the independent validator, not this function.
+
+    Parameters
+    ----------
+    instance : RoutingInstance
+        The routing instance to validate in place.
+
+    Raises
+    ------
+    InstanceValidationError
+        If the instance violates a relational invariant.
+    """
+    for key, node in instance.nodes.items():
+        if node.id != key:
+            raise InstanceValidationError(
+                InstanceViolation.NODE_ID_MISMATCH,
+                f"node key {key} does not match node id {node.id}",
+            )
+    for key, vehicle in instance.vehicles.items():
+        if vehicle.id != key:
+            raise InstanceValidationError(
+                InstanceViolation.VEHICLE_ID_MISMATCH,
+                f"vehicle key {key} does not match vehicle id {vehicle.id}",
+            )
+
+    for vehicle in instance.vehicles.values():
+        depot = instance.nodes.get(vehicle.depot_id)
+        if depot is None:
+            raise InstanceValidationError(
+                InstanceViolation.UNKNOWN_DEPOT,
+                f"vehicle {vehicle.id} references unknown depot {vehicle.depot_id}",
+            )
+        if depot.node_type != NodeType.DEPOT:
+            raise InstanceValidationError(
+                InstanceViolation.DEPOT_NOT_DEPOT,
+                f"vehicle {vehicle.id} depot {vehicle.depot_id} is not a depot node",
+            )
+
+    outgoing: Dict[int, int] = {}
+    incoming: Dict[int, int] = {}
+    for arc in instance.locked_arcs:
+        if len(arc) != 2:
+            raise InstanceValidationError(
+                InstanceViolation.INVALID_LOCK_ENDPOINT,
+                f"locked arc {arc!r} is not a pair of node ids",
+            )
+        source, target = arc[0], arc[1]
+        if source not in instance.nodes or target not in instance.nodes:
+            raise InstanceValidationError(
+                InstanceViolation.INVALID_LOCK_ENDPOINT,
+                f"locked arc ({source}, {target}) references an unknown node",
+            )
+        if source == target:
+            raise InstanceValidationError(
+                InstanceViolation.LOCK_SELF_LOOP,
+                f"locked arc ({source}, {target}) is a self-loop",
+            )
+        if source in outgoing and outgoing[source] != target:
+            raise InstanceValidationError(
+                InstanceViolation.LOCK_CONFLICT,
+                f"locked arcs branch from node {source}",
+            )
+        if target in incoming and incoming[target] != source:
+            raise InstanceValidationError(
+                InstanceViolation.LOCK_CONFLICT,
+                f"locked arcs branch into node {target}",
+            )
+        outgoing[source] = target
+        incoming[target] = source
+
+    for stop_id, vehicle_id in instance.prior_assignments.items():
+        if stop_id not in instance.nodes:
+            raise InstanceValidationError(
+                InstanceViolation.DANGLING_PRIOR_ASSIGNMENT,
+                f"prior assignment references unknown stop {stop_id}",
+            )
+        if vehicle_id not in instance.vehicles:
+            raise InstanceValidationError(
+                InstanceViolation.UNKNOWN_PRIOR_VEHICLE,
+                f"prior assignment references unknown vehicle {vehicle_id}",
+            )
