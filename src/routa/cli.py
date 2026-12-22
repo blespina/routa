@@ -10,20 +10,37 @@ from routa.server.cli import add_serve_subparser
 from routa.sim.cli import add_sim_subparser
 
 
+def add_ui_subparser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``ui`` subcommand parser.
+
+    The UI modules are imported lazily so that the top-level CLI remains
+    importable without NiceGUI installed.
+
+    Parameters
+    ----------
+    subparsers : argparse._SubParsersAction
+        Parent subparser action receiving the ui command.
+    """
+    from routa.ui.cli import add_ui_subparser as _add_ui_subparser
+
+    _add_ui_subparser(subparsers)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level command-line parser.
 
     Returns
     -------
     argparse.ArgumentParser
-        Configured parser with the ``sim``, ``benchmark``, and ``serve``
-        subcommands.
+        Configured parser with the ``sim``, ``benchmark``, ``serve``, and
+        ``ui`` subcommands.
     """
     parser = argparse.ArgumentParser(prog="routa")
     subparsers = parser.add_subparsers(dest="command", required=True)
     add_sim_subparser(subparsers)
     add_benchmark_subparser(subparsers)
     add_serve_subparser(subparsers)
+    add_ui_subparser(subparsers)
     return parser
 
 

@@ -58,6 +58,7 @@ The following high-level diagram illustrates how the User Interface (UI), Input/
 flowchart TD
     subgraph UI [UI / Client Layer]
         CLI[Command Line / Client Interface]
+        HMI[NiceGUI HMI<br/>routa ui]
     end
 
     subgraph IO [I/O Layer]
@@ -72,6 +73,7 @@ flowchart TD
     end
 
     CLI -->|Triggers Run & Config| Pydantic
+    HMI -->|Renders scenario & plans| Exporter
     CLI -->|Requests Data| Loader
     Loader -->|Parsed Instances| Solver
     Pydantic -->|Parameters| Solver
@@ -167,6 +169,10 @@ format, `ResultSink`, output files, and CLI behavior.
 See [`docs/serve.md`](docs/serve.md) for the stateless WebSocket server,
 strict session envelopes, dual validation frames, and cancellation limits.
 
+See [`docs/ui.md`](docs/ui.md) for the NiceGUI HMI, the Structured Form and
+JSON editor workflow, the shared validation pipeline, the WebSocket client,
+and the fixed-axis route visualization.
+
 See [`docs/benchmark.md`](docs/benchmark.md) for the deterministic solver
 benchmark suite, measurement protocol, metric definitions, and report format.
 
@@ -189,6 +195,11 @@ The project uses `Make` to simplify running common tasks:
 - **Serve documentation locally:**
   ```bash
   make docs-serve
+  ```
+- **Run the NiceGUI HMI:**
+  ```bash
+  pip install -e ".[ui]"
+  routa ui
   ```
 - **Run the stateless WebSocket simulation server:**
   ```bash

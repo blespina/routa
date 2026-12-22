@@ -1,4 +1,4 @@
-.PHONY: test lint clean docs-build docs-serve pdf schema schema-check benchmark
+.PHONY: test lint clean docs-build docs-serve pdf schema schema-check benchmark ui
 
 BENCH_ARGS ?= --suite smoke --quick --format both
 
@@ -30,6 +30,9 @@ benchmark:
 
 schema:
 	python -m routa.io.schema --output $(SCHEMA_FILE)
+
+ui:
+	routa ui
 
 schema-check:
 	python -m routa.io.schema --check --output $(SCHEMA_FILE)

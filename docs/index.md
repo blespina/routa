@@ -40,5 +40,9 @@ See [Stateless Server](serve.md) for `routa serve`, the strict server-local
 session envelope, dual `validation_error` / `public_error` frames, offloaded
 worker execution, cancellation semantics, and statelessness limits.
 
+See [NiceGUI HMI](ui.md) for the Structured Form and JSON editor workflow,
+the shared validation pipeline, the WebSocket client, and the fixed-axis
+route visualization.
+
 See [Solver Benchmark](benchmark.md) for the deterministic benchmark suite,
 measurement protocol, metric definitions, and report artifacts.
