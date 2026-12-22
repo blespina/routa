@@ -1,4 +1,6 @@
-.PHONY: test lint clean docs-build docs-serve pdf schema schema-check
+.PHONY: test lint clean docs-build docs-serve pdf schema schema-check benchmark
+
+BENCH_ARGS ?= --suite smoke --quick --format both
 
 DOCS_DIR := docs
 TEX_SRC  := $(DOCS_DIR)/math_formulation.tex
@@ -22,6 +24,9 @@ docs-build:
 
 docs-serve:
 	mkdocs serve
+
+benchmark:
+	python -m routa.benchmark $(BENCH_ARGS)
 
 schema:
 	python -m routa.io.schema --output $(SCHEMA_FILE)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Sequence
 
+from routa.benchmark.cli import add_benchmark_subparser
 from routa.sim.cli import add_sim_subparser
 
 
@@ -19,6 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="routa")
     subparsers = parser.add_subparsers(dest="command", required=True)
     add_sim_subparser(subparsers)
+    add_benchmark_subparser(subparsers)
     return parser
 
 

@@ -28,3 +28,6 @@ site/
 *.swp
 *.swo
 .DS_Store
+
+# Benchmark outputs
+benchmark_runs/
