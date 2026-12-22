@@ -1,7 +1,7 @@
 """Concrete Exact Branch-and-Cut MILP solver using Pyomo and HiGHS for D-MDVRPTW."""
 
 import time
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import pyomo.environ as pyo
 
@@ -32,7 +32,11 @@ class BranchAndCutSolver(BaseSolver):
     """
 
     def solve(
-        self, instance: RoutingInstance, config: SolverConfig
+        self,
+        instance: RoutingInstance,
+        config: SolverConfig,
+        *,
+        initial_solution: Optional[RoutingSolution] = None,
     ) -> RoutingSolution:
         """Solve the routing instance using Pyomo and HiGHS.
 
@@ -42,6 +46,9 @@ class BranchAndCutSolver(BaseSolver):
             The routing problem instance.
         config : SolverConfig
             Configuration parameters for the solver.
+        initial_solution : RoutingSolution | None, optional
+            Optional feasible solution for the same instance used as a
+            discrete warm start. Invalid or foreign solutions are ignored.
 
         Returns
         -------
@@ -264,14 +271,26 @@ class BranchAndCutSolver(BaseSolver):
         model.LockedArcSet = pyo.Set(dimen=3, initialize=locked_arc_set)
         model.locked_constraint = pyo.Constraint(model.LockedArcSet, rule=locked_rule)
 
-        # 4. HiGHS Solver Integration
+        # 4. Optional discrete warm start from a validated feasible solution
+        warm_start_active = _is_usable_initial_solution(
+            instance, initial_solution
+        )
+        if warm_start_active:
+            _apply_initial_solution(model, instance, initial_solution)
+
+        # 5. HiGHS Solver Integration
         opt = pyo.SolverFactory('highs')
         opt.options['time_limit'] = config.time_limit
         opt.options['mip_rel_gap'] = getattr(config, 'mip_rel_gap', 1e-4)
+        if warm_start_active:
+            try:
+                if hasattr(opt.config, 'warmstart_discrete_vars'):
+                    opt.config.warmstart_discrete_vars = True
+            except Exception:
+                pass
 
         try:
-            results = opt.solve(model, tee=True)
-            print("SOLVER RESULTS:", results)
+            opt.solve(model, tee=False)
         except Exception:
             # Fallback or handle solver execution error
             metrics = SolutionMetrics(
@@ -285,7 +304,7 @@ class BranchAndCutSolver(BaseSolver):
                 solver_name="BranchAndCutSolver",
             )
 
-        # 5. Solution Extraction & Validation
+        # 6. Solution Extraction & Validation
         routes: List[RouteAssignment] = []
         total_distance = 0.0
         total_travel_time = 0.0
@@ -389,3 +408,49 @@ class BranchAndCutSolver(BaseSolver):
         )
 
         return solution
+
+
+def _is_usable_initial_solution(
+    instance: RoutingInstance,
+    initial_solution: Optional[RoutingSolution],
+) -> bool:
+    """Return whether a warm start belongs to the instance and is feasible."""
+    if initial_solution is None:
+        return False
+    if initial_solution.instance_id != instance.instance_id:
+        return False
+    try:
+        return verify_solution_feasibility(instance, initial_solution)
+    except Exception:
+        return False
+
+
+def _apply_initial_solution(
+    model: pyo.ConcreteModel,
+    instance: RoutingInstance,
+    initial_solution: RoutingSolution,
+) -> None:
+    """Seed integer arc and deferral variables from a feasible solution."""
+    for k, i, j in model.ArcSet:
+        model.x[k, i, j].value = 0.0
+
+    visited_customers = set()
+    for route_assignment in initial_solution.routes:
+        vehicle_id = route_assignment.vehicle_id
+        route = route_assignment.route
+        for position in range(len(route) - 1):
+            u = route[position]
+            v = route[position + 1]
+            if (vehicle_id, u, v) in model.ArcSet:
+                model.x[vehicle_id, u, v].value = 1.0
+        for node_id in route[1:-1]:
+            node = instance.nodes.get(node_id)
+            if node is not None and node.node_type == NodeType.CUSTOMER:
+                visited_customers.add(node_id)
+
+    deferred = set(initial_solution.deferred_customers)
+    for customer_id in model.C:
+        if customer_id in deferred or customer_id not in visited_customers:
+            model.y[customer_id].value = 1.0
+        else:
+            model.y[customer_id].value = 0.0

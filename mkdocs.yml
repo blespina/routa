@@ -4,6 +4,7 @@ nav:
   - Home: index.md
   - ALNS: alns.md
   - Transport Contracts: contracts.md
+  - Simulation Runner: sim.md
 
 theme:
   name: material

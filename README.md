@@ -88,8 +88,27 @@ All solvers implement the common `BaseSolver` interface defined in
 | Solver | Strategy |
 | --- | --- |
 | `GreedyHeuristicSolver` | Fast constructive greedy heuristic. |
-| `BranchAndCutSolver` | Exact / bounded-gap MILP using Pyomo and HiGHS. |
+| `BranchAndCutSolver` | Exact / bounded-gap MILP using Pyomo and HiGHS, with optional discrete warm start. |
+| `GreedyThenExactSolver` | Fixed pipeline: greedy construction then branch-and-cut warm-started with the greedy solution, falling back to greedy when exact fails and greedy is feasible. |
 | `ALNSSolver` | Adaptive Large Neighborhood Search with destroy/repair operators, locked-arc preservation, optional-customer deferral, and simulated annealing acceptance. |
+
+## Simulation Runner
+
+The shared rolling-horizon runner in `src/routa/runner/` is file-I/O-free and
+emits public step, plan, and audit records through a `ResultSink` protocol.
+The local track in `src/routa/sim/` adds strict `scenario.json` loading, a
+canonical `LocalFileSink`, and the `routa sim` command:
+
+```bash
+routa sim scenario.json --out runs
+```
+
+`routa sim` always uses the fixed greedy-then-exact pipeline, writes
+`trace.jsonl`, `plan.json`, and `audit.json` under `<out>/<run_id>/`, and
+returns exit codes `0` (success), `1` (hard step failure), or `2` (invalid
+scenario/IO input). Scenario `events` and `events_file` fields are reserved
+opaque placeholders and are not applied yet. See [`docs/sim.md`](docs/sim.md)
+for the scenario schema, runner semantics, and output format.
 
 ### ALNS Example
 
@@ -122,6 +141,9 @@ table, configuration keys, and diagnostics.
 
 See [`docs/contracts.md`](docs/contracts.md) for the transport DTOs,
 validation ownership, canonical digests, and JSON Schema publication rules.
+
+See [`docs/sim.md`](docs/sim.md) for the local simulation runner, scenario
+format, `ResultSink`, output files, and CLI behavior.
 
 ## Key Commands
 

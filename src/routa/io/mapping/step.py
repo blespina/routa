@@ -1,5 +1,8 @@
 """Step result mapping and snapshot execution helper."""
 
+from dataclasses import dataclass
+from typing import Optional
+
 from pydantic import ValidationError
 
 from routa.io.contracts.base import CURRENT_CONTRACT_VERSION
@@ -112,6 +115,71 @@ def step_result_from_internal_error() -> StepResultDTO:
     )
 
 
+@dataclass(frozen=True)
+class StepExecution:
+    """Step result paired with the solved domain solution when available.
+
+    Parameters
+    ----------
+    result : StepResultDTO
+        Distinguishable public step outcome.
+    solution : RoutingSolution | None
+        Domain solution produced by a successful solve, or ``None`` when no
+        solve succeeded.
+    """
+
+    result: StepResultDTO
+    solution: Optional[RoutingSolution]
+
+
+def solve_snapshot_detailed(
+    payload: SimulationPayloadDTO,
+    solver: BaseSolver,
+) -> StepExecution:
+    """Map a snapshot payload, solve it, and return result plus solution.
+
+    Error translation is centralized here so :func:`solve_snapshot` and the
+    rolling-horizon runner observe identical public outcomes.
+
+    Parameters
+    ----------
+    payload : SimulationPayloadDTO
+        Validated transport simulation payload.
+    solver : BaseSolver
+        Solver implementing the existing domain interface.
+
+    Returns
+    -------
+    StepExecution
+        Public step result and the domain solution when a solve succeeded.
+    """
+    try:
+        mapped = payload_to_domain(payload)
+    except InstanceValidationError as exc:
+        return StepExecution(
+            result=step_result_from_domain_error(exc), solution=None
+        )
+    except Exception:
+        return StepExecution(
+            result=step_result_from_internal_error(), solution=None
+        )
+
+    try:
+        solution = solver.solve(mapped.instance, mapped.config)
+    except Exception:
+        return StepExecution(
+            result=step_result_from_internal_error(), solution=None
+        )
+
+    try:
+        result = step_result_from_solution(solution)
+    except Exception:
+        return StepExecution(
+            result=step_result_from_internal_error(), solution=None
+        )
+    return StepExecution(result=result, solution=solution)
+
+
 def solve_snapshot(
     payload: SimulationPayloadDTO,
     solver: BaseSolver,
@@ -130,15 +198,4 @@ def solve_snapshot(
     StepResultDTO
         Distinguishable public outcome without exposing domain objects.
     """
-    try:
-        mapped = payload_to_domain(payload)
-    except InstanceValidationError as exc:
-        return step_result_from_domain_error(exc)
-    except Exception:
-        return step_result_from_internal_error()
-
-    try:
-        solution = solver.solve(mapped.instance, mapped.config)
-        return step_result_from_solution(solution)
-    except Exception:
-        return step_result_from_internal_error()
+    return solve_snapshot_detailed(payload, solver).result

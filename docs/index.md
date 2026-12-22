@@ -11,11 +11,19 @@ classDiagram
     }
     class GreedyHeuristicSolver
     class BranchAndCutSolver
+    class GreedyThenExactSolver
     class ALNSSolver
     BaseSolver <|-- GreedyHeuristicSolver
     BaseSolver <|-- BranchAndCutSolver
+    BaseSolver <|-- GreedyThenExactSolver
     BaseSolver <|-- ALNSSolver
 ```
+
+The shared rolling-horizon runner in `routa.runner` is file-I/O-free and
+emits step, plan, and audit records through a `ResultSink`. The local track in
+`routa.sim` adds strict scenario loading, a canonical local file sink, and the
+`routa sim` command. Domain packages (`schemas`, `solvers`, `utils`) remain
+independent of the transport I/O, runner, and sim layers.
 
 See [ALNS](alns.md) for the adaptive large neighborhood search solver, its
 operators, configuration, and diagnostics.
@@ -23,3 +31,7 @@ operators, configuration, and diagnostics.
 See [Transport Contracts](contracts.md) for the immutable snapshot, plan, step
 result, audit, error, and envelope contracts, canonical digests, and published
 JSON Schema policy.
+
+See [Simulation Runner](sim.md) for `scenario.json`, the rolling epoch loop,
+the fixed greedy to branch-and-cut pipeline, `ResultSink`, local output files,
+and `routa sim` exit codes.

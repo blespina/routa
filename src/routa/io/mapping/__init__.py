@@ -19,7 +19,9 @@ from routa.io.mapping.snapshot import (
     payload_to_domain,
 )
 from routa.io.mapping.step import (
+    StepExecution,
     solve_snapshot,
+    solve_snapshot_detailed,
     step_result_from_domain_error,
     step_result_from_internal_error,
     step_result_from_solution,
@@ -30,6 +32,7 @@ __all__ = [
     "DomainSimulation",
     "MappingError",
     "SimulationMetadata",
+    "StepExecution",
     "audit_record_to_dto",
     "payload_to_domain",
     "plan_to_domain",
@@ -41,6 +44,7 @@ __all__ = [
     "public_error_from_validation_error",
     "reproducible_audit_digest",
     "solve_snapshot",
+    "solve_snapshot_detailed",
     "step_result_from_domain_error",
     "step_result_from_internal_error",
     "step_result_from_solution",
