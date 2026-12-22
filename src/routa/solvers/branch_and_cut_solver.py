@@ -1,5 +1,6 @@
 """Concrete Exact Branch-and-Cut MILP solver using Pyomo and HiGHS for D-MDVRPTW."""
 
+import math
 import time
 from typing import Dict, List, Optional
 
@@ -57,6 +58,7 @@ class BranchAndCutSolver(BaseSolver):
             The optimal or bounded-gap routing solution.
         """
         start_time = time.time()
+        model_build_start = time.perf_counter()
 
         # 1. Preprocess and get feasible arcs
         feasible_arcs_map = get_feasible_vehicle_arcs(instance)
@@ -290,9 +292,14 @@ class BranchAndCutSolver(BaseSolver):
             except Exception:
                 pass
 
+        arc_count = len(model.ArcSet)
+        model_build_s = time.perf_counter() - model_build_start
+
+        highs_solve_start = time.perf_counter()
         try:
-            opt.solve(model, tee=False)
+            results = opt.solve(model, tee=False)
         except Exception:
+            highs_solve_s = time.perf_counter() - highs_solve_start
             # Fallback or handle solver execution error
             metrics = SolutionMetrics(
                 is_feasible=False,
@@ -307,9 +314,21 @@ class BranchAndCutSolver(BaseSolver):
             solution.metrics.objective_value = calculate_solution_objective(
                 instance, solution
             )
+            solution.algorithm_stats = _build_algorithm_stats(
+                model_build_s=model_build_s,
+                highs_solve_s=highs_solve_s,
+                validation_s=0.0,
+                warm_start_used=warm_start_active,
+                arc_count=arc_count,
+                opt=None,
+                results=None,
+            )
             return solution
 
+        highs_solve_s = time.perf_counter() - highs_solve_start
+
         # 6. Solution Extraction & Validation
+        extraction_start = time.perf_counter()
         routes: List[RouteAssignment] = []
         total_distance = 0.0
         total_travel_time = 0.0
@@ -412,8 +431,129 @@ class BranchAndCutSolver(BaseSolver):
             computation_time=computation_time,
             objective_value=calculate_solution_objective(instance, solution),
         )
+        validation_s = time.perf_counter() - extraction_start
+        solution.algorithm_stats = _build_algorithm_stats(
+            model_build_s=model_build_s,
+            highs_solve_s=highs_solve_s,
+            validation_s=validation_s,
+            warm_start_used=warm_start_active,
+            arc_count=arc_count,
+            opt=opt,
+            results=results,
+        )
 
         return solution
+
+
+def _build_algorithm_stats(
+    *,
+    model_build_s: float,
+    highs_solve_s: float,
+    validation_s: float,
+    warm_start_used: bool,
+    arc_count: int,
+    opt: object,
+    results: object,
+) -> Dict[str, object]:
+    """Build solver diagnostic statistics from a HiGHS solve.
+
+    Parameters
+    ----------
+    model_build_s : float
+        Model construction and preprocessing time in seconds.
+    highs_solve_s : float
+        HiGHS solve wall-clock time in seconds.
+    validation_s : float
+        Solution extraction and validation time in seconds.
+    warm_start_used : bool
+        Whether a discrete warm start was applied.
+    arc_count : int
+        Number of vehicle arcs in the model.
+    opt : object
+        Pyomo solver instance, or ``None`` on solver failure.
+    results : object
+        Pyomo solver results, or ``None`` on solver failure.
+
+    Returns
+    -------
+    Dict[str, object]
+        Backward-compatible diagnostic statistics.
+    """
+    stats: Dict[str, object] = {
+        "model_build_s": float(model_build_s),
+        "highs_solve_s": float(highs_solve_s),
+        "validation_s": float(validation_s),
+        "warm_start_used": bool(warm_start_used),
+        "arc_count": int(arc_count),
+    }
+
+    termination_condition = None
+    if results is not None:
+        try:
+            termination_condition = str(results.solver.termination_condition)
+        except Exception:
+            termination_condition = None
+    if termination_condition is not None:
+        stats["termination_condition"] = termination_condition
+
+    info = None
+    if opt is not None:
+        solver_model = getattr(opt, "_solver_model", None)
+        if solver_model is not None:
+            try:
+                info = solver_model.getInfo()
+            except Exception:
+                info = None
+    if info is not None:
+        for attribute, key in (
+            ("mip_gap", "mip_gap"),
+            ("mip_dual_bound", "mip_dual_bound"),
+            ("mip_node_count", "mip_node_count"),
+        ):
+            try:
+                value = getattr(info, attribute)
+            except Exception:
+                continue
+            if value is None:
+                continue
+            if isinstance(value, float) and not math.isfinite(value):
+                continue
+            if key == "mip_node_count":
+                stats[key] = int(value)
+            else:
+                stats[key] = float(value)
+
+    if results is not None:
+        try:
+            lower_bound = results.problem.lower_bound
+            upper_bound = results.problem.upper_bound
+        except Exception:
+            lower_bound = None
+            upper_bound = None
+        if "mip_dual_bound" not in stats and lower_bound is not None:
+            try:
+                lower_value = float(lower_bound)
+            except (TypeError, ValueError):
+                lower_value = None
+            if lower_value is not None and math.isfinite(lower_value):
+                stats["mip_dual_bound"] = lower_value
+        if "mip_gap" not in stats and lower_bound is not None and upper_bound is not None:
+            try:
+                lower_value = float(lower_bound)
+                upper_value = float(upper_bound)
+            except (TypeError, ValueError):
+                lower_value = None
+                upper_value = None
+            if (
+                lower_value is not None
+                and upper_value is not None
+                and abs(upper_value) > 1e-12
+            ):
+                gap = abs(upper_value - lower_value) / abs(upper_value)
+                if math.isfinite(gap):
+                    stats["mip_gap"] = float(gap)
+
+    return stats
 
 
 def _is_usable_initial_solution(

@@ -151,6 +151,8 @@ def test_greedy_then_exact_returns_exact_with_pipeline_name() -> None:
     assert result.algorithm_stats["greedy_feasible"] is True
     assert result.algorithm_stats["warm_start_used"] is True
     assert result.algorithm_stats["fallback_to_greedy"] is False
+    assert result.algorithm_stats["greedy_time_s"] >= 0.0
+    assert result.algorithm_stats["exact_time_s"] >= 0.0
     # Optimal route 0 -> 1 -> 2 -> 0 has distance 5 + 5 + 10 = 20.
     assert result.metrics.objective_value == pytest.approx(20.0)
     assert result.metrics.objective_value > 0.0

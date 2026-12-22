@@ -53,6 +53,24 @@ def test_branch_and_cut_solver_basic() -> None:
     assert solution.metrics.objective_value > 0.0
     # Optimal route visits 0 -> 1 -> 2 -> 0 with distances 5 + 5 + 10.
     assert solution.metrics.objective_value == pytest.approx(20.0)
+    stats = solution.algorithm_stats
+    for key in (
+        "model_build_s",
+        "highs_solve_s",
+        "validation_s",
+        "warm_start_used",
+        "arc_count",
+    ):
+        assert key in stats
+    assert stats["warm_start_used"] is False
+    assert stats["arc_count"] > 0
+    assert stats["model_build_s"] >= 0.0
+    assert stats["highs_solve_s"] >= 0.0
+    assert stats["validation_s"] >= 0.0
+    assert stats["termination_condition"] == "optimal"
+    assert stats["mip_gap"] == pytest.approx(0.0, abs=1e-6)
+    assert stats["mip_dual_bound"] == pytest.approx(20.0)
+    assert isinstance(stats["mip_node_count"], int)
 
 
 def test_branch_and_cut_solver_locked_arcs() -> None:

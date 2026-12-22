@@ -1,5 +1,6 @@
 """Greedy then branch-and-cut solver pipeline."""
 
+import time
 from typing import Optional
 
 from routa.schemas.instance import RoutingInstance
@@ -37,10 +38,13 @@ class GreedyThenExactSolver(BaseSolver):
             fallback or an infeasible result. The returned solution is always
             labelled ``GreedyThenExactSolver``.
         """
+        greedy_start = time.perf_counter()
         greedy_solution = GreedyHeuristicSolver().solve(instance, config)
+        greedy_time_s = time.perf_counter() - greedy_start
         greedy_feasible = bool(greedy_solution.metrics.is_feasible)
 
         exact_solution: Optional[RoutingSolution] = None
+        exact_start = time.perf_counter()
         if greedy_feasible:
             try:
                 exact_solution = BranchAndCutSolver().solve(
@@ -55,6 +59,7 @@ class GreedyThenExactSolver(BaseSolver):
                 )
             except Exception:
                 exact_solution = None
+        exact_time_s = time.perf_counter() - exact_start
 
         warm_start_used = greedy_feasible
         fallback_to_greedy = False
@@ -75,6 +80,8 @@ class GreedyThenExactSolver(BaseSolver):
                 "greedy_feasible": greedy_feasible,
                 "warm_start_used": warm_start_used,
                 "fallback_to_greedy": fallback_to_greedy,
+                "greedy_time_s": greedy_time_s,
+                "exact_time_s": exact_time_s,
             }
         )
         return chosen.model_copy(
