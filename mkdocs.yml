@@ -5,6 +5,7 @@ nav:
   - ALNS: alns.md
   - Transport Contracts: contracts.md
   - Simulation Runner: sim.md
+  - Solver Benchmark: benchmark.md
 
 theme:
   name: material

@@ -145,6 +145,9 @@ validation ownership, canonical digests, and JSON Schema publication rules.
 See [`docs/sim.md`](docs/sim.md) for the local simulation runner, scenario
 format, `ResultSink`, output files, and CLI behavior.
 
+See [`docs/benchmark.md`](docs/benchmark.md) for the deterministic solver
+benchmark suite, measurement protocol, metric definitions, and report format.
+
 ## Key Commands
 
 The project uses `Make` to simplify running common tasks:
@@ -164,6 +167,12 @@ The project uses `Make` to simplify running common tasks:
 - **Serve documentation locally:**
   ```bash
   make docs-serve
+  ```
+- **Run the solver benchmark suite:**
+  ```bash
+  make benchmark BENCH_ARGS="--suite smoke --quick --format both"
+  routa benchmark --suite full --solvers greedy,exact,exact_warm,pipeline \
+      --time-limits 5,20 --repeats 3 --mip-rel-gap 1e-4 --out benchmark_runs/full
   ```
 - **Regenerate or check the transport JSON Schema artifact:**
   ```bash

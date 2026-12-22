@@ -35,3 +35,6 @@ JSON Schema policy.
 See [Simulation Runner](sim.md) for `scenario.json`, the rolling epoch loop,
 the fixed greedy to branch-and-cut pipeline, `ResultSink`, local output files,
 and `routa sim` exit codes.
+
+See [Solver Benchmark](benchmark.md) for the deterministic benchmark suite,
+measurement protocol, metric definitions, and report artifacts.
