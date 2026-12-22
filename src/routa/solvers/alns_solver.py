@@ -19,6 +19,7 @@ from routa.schemas.solution import (
 )
 from routa.solvers.base import BaseSolver
 from routa.solvers.greedy_heuristic_solver import GreedyHeuristicSolver
+from routa.utils.objective import calculate_solution_objective
 from routa.utils.preprocessor import calculate_travel_time
 from routa.utils.validator import verify_solution_feasibility
 
@@ -1683,7 +1684,7 @@ def _solution_from_state(
         total_wait_time=total_wait_time,
         is_feasible=False,
         computation_time=time.time() - start_time,
-        objective_value=state.objective,
+        objective_value=0.0,
         deferred_count=len(deferred_customers),
     )
     if guard is not None:
@@ -1702,6 +1703,9 @@ def _solution_from_state(
         solver_name="ALNSSolver",
         deferred_customers=deferred_customers,
         algorithm_stats=stats,
+    )
+    solution.metrics.objective_value = calculate_solution_objective(
+        instance, solution
     )
     solution.metrics.is_feasible = verify_solution_feasibility(instance, solution)
     return solution

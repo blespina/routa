@@ -13,6 +13,7 @@ from routa.schemas.solution import (
     SolverConfig,
 )
 from routa.solvers.base import BaseSolver
+from routa.utils.objective import calculate_solution_objective
 from routa.utils.preprocessor import (
     calculate_edge_resource_consumption,
     calculate_travel_time,
@@ -297,12 +298,16 @@ class BranchAndCutSolver(BaseSolver):
                 is_feasible=False,
                 computation_time=time.time() - start_time,
             )
-            return RoutingSolution(
+            solution = RoutingSolution(
                 instance_id=instance.instance_id,
                 routes=[],
                 metrics=metrics,
                 solver_name="BranchAndCutSolver",
             )
+            solution.metrics.objective_value = calculate_solution_objective(
+                instance, solution
+            )
+            return solution
 
         # 6. Solution Extraction & Validation
         routes: List[RouteAssignment] = []
@@ -405,6 +410,7 @@ class BranchAndCutSolver(BaseSolver):
             total_wait_time=total_wait_time,
             is_feasible=is_feas,
             computation_time=computation_time,
+            objective_value=calculate_solution_objective(instance, solution),
         )
 
         return solution

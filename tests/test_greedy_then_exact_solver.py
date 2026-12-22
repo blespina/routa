@@ -107,7 +107,13 @@ def _build_infeasible_instance() -> RoutingInstance:
     )
 
 
-def _solution(instance_id: str, *, feasible: bool, solver_name: str) -> RoutingSolution:
+def _solution(
+    instance_id: str,
+    *,
+    feasible: bool,
+    solver_name: str,
+    objective_value: float = 7.5,
+) -> RoutingSolution:
     """Build a domain solution fixture for a given instance identity."""
     return RoutingSolution(
         instance_id=instance_id,
@@ -125,6 +131,7 @@ def _solution(instance_id: str, *, feasible: bool, solver_name: str) -> RoutingS
             total_wait_time=0.0,
             is_feasible=feasible,
             computation_time=0.01,
+            objective_value=objective_value,
         ),
         solver_name=solver_name,
     )
@@ -144,6 +151,9 @@ def test_greedy_then_exact_returns_exact_with_pipeline_name() -> None:
     assert result.algorithm_stats["greedy_feasible"] is True
     assert result.algorithm_stats["warm_start_used"] is True
     assert result.algorithm_stats["fallback_to_greedy"] is False
+    # Optimal route 0 -> 1 -> 2 -> 0 has distance 5 + 5 + 10 = 20.
+    assert result.metrics.objective_value == pytest.approx(20.0)
+    assert result.metrics.objective_value > 0.0
 
 
 def test_exact_solver_receives_greedy_initial_solution(monkeypatch) -> None:
@@ -203,6 +213,10 @@ def test_feasible_greedy_fallback_when_exact_fails(monkeypatch, exact_mode) -> N
     assert result.algorithm_stats["greedy_feasible"] is True
     assert result.algorithm_stats["warm_start_used"] is True
     assert result.algorithm_stats["fallback_to_greedy"] is True
+    assert result.metrics.objective_value == pytest.approx(
+        greedy.metrics.objective_value
+    )
+    assert result.metrics.objective_value > 0.0
 
 
 def test_both_infeasible_returns_infeasible_result(monkeypatch) -> None:
@@ -231,6 +245,8 @@ def test_both_infeasible_returns_infeasible_result(monkeypatch) -> None:
     assert result.algorithm_stats["greedy_feasible"] is False
     assert result.algorithm_stats["warm_start_used"] is False
     assert result.algorithm_stats["fallback_to_greedy"] is False
+    assert result.metrics.objective_value == pytest.approx(7.5)
+    assert result.metrics.objective_value > 0.0
 
 
 def test_both_infeasible_with_raising_exact_returns_greedy_infeasible(

@@ -11,6 +11,7 @@ from routa.schemas.solution import (
     SolverConfig,
 )
 from routa.solvers.base import BaseSolver
+from routa.utils.objective import calculate_solution_objective
 from routa.utils.validator import verify_solution_feasibility
 
 
@@ -205,6 +206,7 @@ class GreedyHeuristicSolver(BaseSolver):
             total_wait_time=metrics.total_wait_time,
             is_feasible=is_feas,
             computation_time=metrics.computation_time,
+            objective_value=calculate_solution_objective(instance, solution),
         )
 
         return solution

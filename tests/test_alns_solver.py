@@ -273,8 +273,30 @@ def test_alns_objective_matches_manual_formula() -> None:
     # customer is absent from prior_assignments.
     expected = 2.0 * 5.0 * 1.5 + 2.0
     assert solution.metrics.objective_value == pytest.approx(expected)
+    assert solution.metrics.objective_value == pytest.approx(
+        solution.algorithm_stats["best_objective"]
+    )
     assert solution.metrics.objective_value <= (
         solution.algorithm_stats["initial_objective"] + 1e-9
+    )
+
+
+def test_alns_objective_excludes_internal_mandatory_penalty() -> None:
+    """Infeasible mandatory deferral reports public penalty, not search penalty."""
+    instance = RoutingInstance(
+        instance_id="mandatory_missing",
+        nodes={
+            0: _depot(),
+            1: _customer(1, 3.0, 4.0, mandatory=True, deferral_penalty=250.0),
+        },
+        vehicles={},
+    )
+    solution = ALNSSolver().solve(instance, _config(max_iterations=0))
+
+    assert solution.metrics.is_feasible is False
+    assert solution.metrics.objective_value == pytest.approx(250.0)
+    assert solution.algorithm_stats["best_objective"] == pytest.approx(
+        250.0 + 1.0e9
     )
 
 

@@ -1,5 +1,7 @@
 """Unit tests for exact BranchAndCutSolver using Pyomo and HiGHS."""
 
+import pytest
+
 from routa.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
 from routa.schemas.solution import SolverConfig
 from routa.solvers.base import BaseSolver
@@ -48,6 +50,9 @@ def test_branch_and_cut_solver_basic() -> None:
     assert solution.solver_name == "BranchAndCutSolver"
     assert solution.metrics.is_feasible is True
     assert verify_solution_feasibility(instance, solution) is True
+    assert solution.metrics.objective_value > 0.0
+    # Optimal route visits 0 -> 1 -> 2 -> 0 with distances 5 + 5 + 10.
+    assert solution.metrics.objective_value == pytest.approx(20.0)
 
 
 def test_branch_and_cut_solver_locked_arcs() -> None:

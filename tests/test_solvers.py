@@ -1,5 +1,7 @@
 """Unit tests for Routing schemas and GreedyHeuristicSolver."""
 
+import pytest
+
 from routa.schemas.instance import Node, NodeType, RoutingInstance, Vehicle
 from routa.schemas.solution import (
     RouteAssignment,
@@ -140,3 +142,6 @@ def test_greedy_heuristic_solver() -> None:
     assert solution.instance_id == "small_inst"
     assert solution.solver_name == "GreedyHeuristicSolver"
     assert len(solution.routes) > 0
+    # Route 0 -> 1 -> 2 -> 0 has arc lengths 5 + 5 + 10 = 20.
+    assert solution.metrics.objective_value == pytest.approx(20.0)
+    assert solution.metrics.objective_value > 0.0
