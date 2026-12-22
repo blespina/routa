@@ -280,3 +280,10 @@ domain operations. When those exist, event contracts will use the same
 immutable base, strict validation, canonicalization, and envelope rules, with a
 discriminated union limited to supported event kinds and explicit mapping to
 domain operations.
+
+The stateless server in `src/routa/server/` uses a server-local session
+protocol and does not modify these published contracts or
+`schemas/transport-v1.schema.json`. Its `inject_event` command structurally
+validates the envelope and event body, then returns an explicit
+`validation_error` (`unsupported_event`) without mutating state until domain
+event operations exist. See [Stateless Server](serve.md) for details.

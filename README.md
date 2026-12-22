@@ -110,6 +110,25 @@ scenario/IO input). Scenario `events` and `events_file` fields are reserved
 opaque placeholders and are not applied yet. See [`docs/sim.md`](docs/sim.md)
 for the scenario schema, runner semantics, and output format.
 
+### Stateless Server
+
+The optional WebSocket server track in `src/routa/server/` streams the same
+fixed rolling-horizon pipeline over a stateless per-connection session:
+
+```bash
+pip install -e ".[serve]"
+routa serve --host 127.0.0.1 --port 8765 --max-size 1048576
+```
+
+Clients complete a strict `schema_handshake`, then send `start_simulation`,
+`inject_event`, or `cancel` envelopes on the server-local protocol. Execution
+is offloaded to a worker thread with bounded outbound queuing and cooperative
+epoch-boundary cancellation. Validation failures emit paired
+`validation_error` (server-local) and `public_error` (published) frames.
+No files or database state are written, and event application remains
+deferred. See [`docs/serve.md`](docs/serve.md) for the wire protocol, mapping
+table, cancellation semantics, and limitations.
+
 ### ALNS Example
 
 ```python
@@ -145,6 +164,9 @@ validation ownership, canonical digests, and JSON Schema publication rules.
 See [`docs/sim.md`](docs/sim.md) for the local simulation runner, scenario
 format, `ResultSink`, output files, and CLI behavior.
 
+See [`docs/serve.md`](docs/serve.md) for the stateless WebSocket server,
+strict session envelopes, dual validation frames, and cancellation limits.
+
 See [`docs/benchmark.md`](docs/benchmark.md) for the deterministic solver
 benchmark suite, measurement protocol, metric definitions, and report format.
 
@@ -167,6 +189,11 @@ The project uses `Make` to simplify running common tasks:
 - **Serve documentation locally:**
   ```bash
   make docs-serve
+  ```
+- **Run the stateless WebSocket simulation server:**
+  ```bash
+  pip install -e ".[serve]"
+  routa serve --host 127.0.0.1 --port 8765 --max-size 1048576
   ```
 - **Run the solver benchmark suite:**
   ```bash

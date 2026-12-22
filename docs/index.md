@@ -36,5 +36,9 @@ See [Simulation Runner](sim.md) for `scenario.json`, the rolling epoch loop,
 the fixed greedy to branch-and-cut pipeline, `ResultSink`, local output files,
 and `routa sim` exit codes.
 
+See [Stateless Server](serve.md) for `routa serve`, the strict server-local
+session envelope, dual `validation_error` / `public_error` frames, offloaded
+worker execution, cancellation semantics, and statelessness limits.
+
 See [Solver Benchmark](benchmark.md) for the deterministic benchmark suite,
 measurement protocol, metric definitions, and report artifacts.

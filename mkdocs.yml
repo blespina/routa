@@ -5,6 +5,7 @@ nav:
   - ALNS: alns.md
   - Transport Contracts: contracts.md
   - Simulation Runner: sim.md
+  - Stateless Server: serve.md
   - Solver Benchmark: benchmark.md
 
 theme:
