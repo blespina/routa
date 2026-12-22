@@ -1,16 +1,11 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "google": {
-      "apiKey": "{env:GEMINI_API_KEY}"
-    }
-  },
   "agents": {
     "plan": {
-      "model": "google/gemini-4-neon",
+      "model": "opencode/hy4-flash-free#high",
       "fallback_models": [
-        "google/gemini-4-carbon",
-        "google/gemini-3.1-pro-preview"
+        "opencode/deepseek-v4.1-flash-free#high",
+        "opencode/flint-v1.1-free"
       ],
       "instructions": "AGENTS.md",
       "temperature": 0.3,
@@ -21,10 +16,10 @@
       }
     },
     "build": {
-      "model": "google/gemini-4-hydrogen",
+      "model": "opencode/deepseek-v4.1-flash-free",
       "fallback_models": [
-        "google/gemini-3.8-flash",
-        "google/gemini-3.5-flash-lite"
+        "opencode/mimo-v2.6-flash-free",
+        "opencode/flint-v1.1-free"
       ],
       "instructions": "AGENTS.md",
       "temperature": 0.1,
