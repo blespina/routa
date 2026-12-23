@@ -32,7 +32,7 @@ _DESTRUCTIVE_CLASSES = "text-red-800 border-red-400"
 
 def build_scenario_panel(
     document: dict[str, Any], on_change: Callable[[], None]
-) -> None:
+) -> Callable[[], None]:
     """Build the Scenario tab panel bound to ``document``.
 
     Parameters
@@ -41,6 +41,11 @@ def build_scenario_panel(
         Shared scenario document mapping.
     on_change : Callable[[], None]
         Callback invoked after any document mutation.
+
+    Returns
+    -------
+    Callable[[], None]
+        Renderer that rebuilds the panel from the current document.
     """
     container = ui.column().classes("w-full min-w-0 gap-2")
 
@@ -125,11 +130,12 @@ def build_scenario_panel(
                 )
 
     render()
+    return render
 
 
 def build_nodes_panel(
     document: dict[str, Any], on_change: Callable[[], None]
-) -> None:
+) -> Callable[[], None]:
     """Build the Nodes tab panel of repeatable node cards.
 
     Parameters
@@ -138,6 +144,11 @@ def build_nodes_panel(
         Shared scenario document mapping.
     on_change : Callable[[], None]
         Callback invoked after any document mutation.
+
+    Returns
+    -------
+    Callable[[], None]
+        Renderer that rebuilds the panel from the current document.
     """
     container = ui.column().classes("w-full min-w-0 gap-2")
 
@@ -156,11 +167,12 @@ def build_nodes_panel(
             )
 
     render()
+    return render
 
 
 def build_vehicles_panel(
     document: dict[str, Any], on_change: Callable[[], None]
-) -> None:
+) -> Callable[[], None]:
     """Build the Vehicles tab panel of repeatable vehicle cards.
 
     Parameters
@@ -169,6 +181,11 @@ def build_vehicles_panel(
         Shared scenario document mapping.
     on_change : Callable[[], None]
         Callback invoked after any document mutation.
+
+    Returns
+    -------
+    Callable[[], None]
+        Renderer that rebuilds the panel from the current document.
     """
     container = ui.column().classes("w-full min-w-0 gap-2")
 
@@ -187,11 +204,12 @@ def build_vehicles_panel(
             )
 
     render()
+    return render
 
 
 def build_events_panel(
     document: dict[str, Any], on_change: Callable[[], None]
-) -> None:
+) -> Callable[[], None]:
     """Build the Events tab panel with arcs and prior assignments.
 
     Parameters
@@ -200,6 +218,11 @@ def build_events_panel(
         Shared scenario document mapping.
     on_change : Callable[[], None]
         Callback invoked after any document mutation.
+
+    Returns
+    -------
+    Callable[[], None]
+        Renderer that rebuilds the panel from the current document.
     """
     container = ui.column().classes("w-full min-w-0 gap-2")
 
@@ -261,6 +284,7 @@ def build_events_panel(
                 )
 
     render()
+    return render
 
 
 def _text_value(value: Any) -> str:

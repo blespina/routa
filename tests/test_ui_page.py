@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from types import SimpleNamespace
 from typing import Any, Iterable
 
 import pytest
@@ -15,6 +17,7 @@ from nicegui.elements.dialog import Dialog  # noqa: E402
 from nicegui.elements.echart.echart import EChart  # noqa: E402
 from nicegui.elements.expansion import Expansion  # noqa: E402
 from nicegui.elements.icon import Icon  # noqa: E402
+from nicegui.elements.input import Input  # noqa: E402
 from nicegui.elements.slider import Slider  # noqa: E402
 from nicegui.elements.tabs import Tab  # noqa: E402
 
@@ -54,6 +57,22 @@ def _click_button(user, label: str) -> None:
     """Click the unique visible button with the given label."""
     _button(user, label)
     user.find(label).click()
+
+
+def _buttons_with_label(user, label: str) -> list[Button]:
+    """Return all buttons with the given label."""
+    return [button for button in _buttons(user) if button.props.get("label") == label]
+
+
+def _find_input(user, label: str) -> Input:
+    """Return the unique input with the given label."""
+    matches = [
+        element
+        for element in user.find(Input).elements
+        if element.props.get("label") == label
+    ]
+    assert matches, f"expected an input labelled {label!r}"
+    return matches[0]
 
 
 def _tab_names(elements: Iterable[Any]) -> list[str]:
@@ -120,6 +139,8 @@ async def test_page_renders_cockpit_zones(user) -> None:
     assert _button(user, "Run")
     assert _button(user, "Cancel")
     assert len(user.find(Slider).elements) == 1
+    slider = next(iter(user.find(Slider).elements))
+    assert "dense" in slider.props
 
 
 async def test_button_hierarchy(user) -> None:
@@ -240,3 +261,61 @@ async def test_no_aspect_square_chart(user) -> None:
     assert _has_class(chart, "w-full")
     assert _has_class(chart, "h-full")
     assert _has_class(chart, "min-h-0")
+
+
+async def test_add_node_schedules_validation_and_refreshes_json(
+    user,
+) -> None:
+    """Adding a blank node invalidates the document and resynchronizes JSON."""
+    await user.open("/")
+    run = _button(user, "Run")
+    assert not run.disabled
+
+    _click_button(user, "Add node")
+    await _wait_until(lambda: run.disabled, timeout=1.0)
+
+    user.find(marker="view-tab-json").click()
+    editor = next(iter(user.find(CodeMirror).elements))
+    document = json.loads(editor.value)
+    assert len(document["payload"]["nodes"]) == 4
+
+
+async def test_json_edit_resyncs_form_fields(user) -> None:
+    """A valid JSON edit replaces the document and rebuilds form panels."""
+    await user.open("/")
+    user.find(marker="view-tab-json").click()
+    editor = next(iter(user.find(CodeMirror).elements))
+
+    document = json.loads(json.dumps(DEFAULT_SCENARIO_DICT))
+    document["run_id"] = "json-run"
+    document["payload"]["nodes"] = document["payload"]["nodes"][:1]
+    editor.value = json.dumps(document)
+
+    run_input = _find_input(user, "run_id")
+    assert run_input.value == "json-run"
+    assert len(_buttons_with_label(user, "Remove")) == 2
+
+
+def test_selected_plan_follows_step_results() -> None:
+    """The hero plan resolves from step results, with plans as fallback."""
+    snapshot = SimpleNamespace(
+        step_results=[
+            SimpleNamespace(plan="a"),
+            SimpleNamespace(plan=None),
+        ],
+        plans=["p1", "p2"],
+    )
+    assert page_module._selected_plan(snapshot, 0, False) == "a"
+    assert page_module._selected_plan(snapshot, 1, False) is None
+    assert page_module._selected_plan(snapshot, 1, True) is None
+    plans_only = SimpleNamespace(step_results=[], plans=["x", "y"])
+    assert page_module._selected_plan(plans_only, 0, True) == "y"
+
+
+def test_step_scrub_follow_toggle() -> None:
+    """Scrubbing to the latest step restores follow-latest behavior."""
+    holder = {"step_index": 0, "max_step": 2, "follow_latest_step": True}
+    page_module._on_step_change(holder, SimpleNamespace(value=1))
+    assert holder["follow_latest_step"] is False
+    page_module._on_step_change(holder, SimpleNamespace(value=2))
+    assert holder["follow_latest_step"] is True

@@ -51,6 +51,14 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 .routa-cockpit .nicegui-tab-panel { align-items: stretch; }
 .routa-cockpit .nicegui-expansion-content { padding: 0; gap: 0; display: block; }
 .routa-sidebar { width: 380px; min-width: 380px; max-width: 380px; flex: 0 0 380px; }
+.routa-timer-host { display: none; }
+.routa-sidebar .q-tab-panels {
+  flex: 0 0 auto;
+  height: auto;
+  overflow: visible;
+}
+.routa-sidebar .q-tab-panel { overflow: visible; }
+.routa-sidebar .nicegui-codemirror { width: 100%; max-width: 100%; }
 .routa-header { height: 48px; flex-wrap: nowrap; display: flex; flex-direction: row; align-items: center; }
 .routa-kpi-strip {
   display: grid;
@@ -71,6 +79,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
   column-gap: 0.5rem;
   row-gap: 0.25rem;
 }
+.routa-field-grid > * { min-width: 0; }
 .routa-cockpit .routa-status-badge {
   display: inline-flex;
   flex-direction: row;
@@ -172,11 +181,16 @@ def ui_page() -> None:
         "log_lines": ["WebSocket client: not connected"],
         "last_ws_status": "WebSocket client: not connected",
         "last_counts": None,
+        "form_renderers": {},
+        "timer_host": None,
     }
 
     with ui.element("div").classes(
         "routa-cockpit h-screen overflow-hidden flex flex-col gap-0 min-h-0 min-w-0"
     ):
+        holder["timer_host"] = ui.element("div").classes(
+            "routa-timer-host hidden"
+        )
         _build_header(holder)
         with ui.element("div").classes(
             "routa-workspace flex flex-1 min-h-0 min-w-0 overflow-hidden"
@@ -329,23 +343,27 @@ def _build_sidebar(holder: dict[str, Any]) -> None:
         value=scenario_tab,
         animated=False,
         keep_alive=True,
-    ).classes("w-full min-w-0 min-h-0 flex-1 bg-slate-50"):
+    ).classes("w-full min-w-0 bg-slate-50"):
         with ui.tab_panel(scenario_tab).classes("w-full min-w-0 p-2"):
             _build_scenario_sidebar(holder, document)
         with ui.tab_panel(nodes_tab).classes("w-full min-w-0 p-2"):
-            form_view.build_nodes_panel(
+            holder["form_renderers"]["nodes"] = form_view.build_nodes_panel(
                 document,
-                on_change=lambda: _schedule_validation(holder),
+                on_change=lambda: _on_structure_change(holder),
             )
         with ui.tab_panel(vehicles_tab).classes("w-full min-w-0 p-2"):
-            form_view.build_vehicles_panel(
+            holder["form_renderers"][
+                "vehicles"
+            ] = form_view.build_vehicles_panel(
                 document,
-                on_change=lambda: _schedule_validation(holder),
+                on_change=lambda: _on_structure_change(holder),
             )
         with ui.tab_panel(events_tab).classes("w-full min-w-0 p-2"):
-            form_view.build_events_panel(
-                document,
-                on_change=lambda: _schedule_validation(holder),
+            holder["form_renderers"]["events"] = (
+                form_view.build_events_panel(
+                    document,
+                    on_change=lambda: _schedule_validation(holder),
+                )
             )
 
 
@@ -367,7 +385,9 @@ def _build_scenario_sidebar(
         keep_alive=True,
     ).classes("w-full min-w-0"):
         with ui.tab_panel(structured_tab).classes("w-full min-w-0 p-1"):
-            form_view.build_scenario_panel(
+            holder["form_renderers"][
+                "scenario"
+            ] = form_view.build_scenario_panel(
                 document,
                 on_change=lambda: _schedule_validation(holder),
             )
@@ -379,7 +399,7 @@ def _build_scenario_sidebar(
                     text, holder["validation"].issues
                 ),
                 on_change=lambda event: _on_json_change(holder, event),
-            )
+            ).classes("w-full min-w-0")
             holder["editor"] = editor
 
     with ui.card().classes(_CARD_CLASSES + " mt-2"):
@@ -530,7 +550,7 @@ def _build_control_bar(holder: dict[str, Any]) -> None:
             step=1,
             value=0,
             on_change=lambda event: _on_step_change(holder, event),
-        ).classes("flex-1 min-w-0")
+        ).props("dense").classes("flex-1 min-w-0")
         holder["step_slider"] = slider
         step_label = ui.label("t = 0").classes(
             "font-mono text-xs text-slate-700 shrink-0"
@@ -651,7 +671,7 @@ def _on_step_change(holder: dict[str, Any], event: Any) -> None:
     if index < 0:
         index = 0
     holder["step_index"] = index
-    holder["follow_latest_step"] = False
+    holder["follow_latest_step"] = index >= int(holder.get("max_step", 0))
     _set_step_texts(holder, index)
     _update_hero_chart(holder)
     _update_step_result_diagnostic(holder)
@@ -800,20 +820,31 @@ def _update_step_and_chart(holder: dict[str, Any], snapshot: Any) -> None:
     _update_hero_chart(holder)
 
 
+def _selected_plan(
+    snapshot: Any, index: int, follow_latest: bool
+) -> Any:
+    """Resolve the plan for a step from cached step results or plans."""
+    step_results = _snapshot_items(snapshot, "step_results")
+    if step_results:
+        selected = len(step_results) - 1 if follow_latest else index
+        if 0 <= selected < len(step_results):
+            return getattr(step_results[selected], "plan", None)
+        return None
+    plans = _snapshot_items(snapshot, "plans")
+    if not plans:
+        return None
+    selected = len(plans) - 1 if follow_latest else index
+    return plans[selected] if 0 <= selected < len(plans) else None
+
+
 def _update_hero_chart(holder: dict[str, Any]) -> None:
     """Render the selected cached plan in the hero ECharts element."""
     client = holder.get("client")
     snapshot = getattr(client, "snapshot", None) if client is not None else None
-    plans = _snapshot_items(snapshot, "plans")
     index = int(holder.get("step_index", 0))
-    if not plans:
-        plan = None
-    elif holder.get("follow_latest_step", True):
-        plan = plans[-1]
-    elif 0 <= index < len(plans):
-        plan = plans[index]
-    else:
-        plan = None
+    plan = _selected_plan(
+        snapshot, index, holder.get("follow_latest_step", True)
+    )
     chart = holder.get("chart")
     scenario = holder.get("scenario")
     if chart is not None and scenario is not None:
@@ -1026,6 +1057,7 @@ def _read_upload(holder: dict[str, Any], file: Any) -> None:
     holder["document"].clear()
     holder["document"].update(parsed)
     _validate_now(holder)
+    _refresh_form_panels(holder)
 
 
 def _download(holder: dict[str, Any]) -> None:
@@ -1043,6 +1075,7 @@ def _format(holder: dict[str, Any]) -> None:
     holder["document"].clear()
     holder["document"].update(parsed)
     _validate_now(holder)
+    _refresh_form_panels(holder)
 
 
 def _validate_now(holder: dict[str, Any]) -> ScenarioValidationResult:
@@ -1063,15 +1096,34 @@ def _validate_now(holder: dict[str, Any]) -> ScenarioValidationResult:
     return result
 
 
+def _on_structure_change(holder: dict[str, Any]) -> None:
+    """Refresh dependent Events selects and schedule validation."""
+    renderer = holder.get("form_renderers", {}).get("events")
+    if renderer is not None:
+        renderer()
+    _schedule_validation(holder)
+
+
+def _refresh_form_panels(holder: dict[str, Any]) -> None:
+    """Rebuild form panels after replacing the shared document."""
+    for renderer in holder.get("form_renderers", {}).values():
+        renderer()
+
+
 def _schedule_validation(holder: dict[str, Any]) -> None:
-    """Schedule a debounced validation run."""
-    if holder["timer"] is not None:
-        holder["timer"].cancel()
-    holder["timer"] = ui.timer(
-        _DEBOUNCE_INTERVAL_MS,
-        lambda: _validate_now(holder),
-        once=True,
-    )
+    """Schedule a debounced validation run in a persistent slot."""
+    timer = holder.get("timer")
+    if timer is not None:
+        timer.cancel()
+    host = holder.get("timer_host")
+    if host is None:
+        return
+    with host:
+        holder["timer"] = ui.timer(
+            _DEBOUNCE_INTERVAL_MS / 1000,
+            lambda: _validate_now(holder),
+            once=True,
+        )
 
 
 def _on_json_change(
@@ -1089,6 +1141,7 @@ def _on_json_change(
     document.clear()
     document.update(parsed)
     _validate_now(holder)
+    _refresh_form_panels(holder)
 
 
 def _issue_line_tooltips(
