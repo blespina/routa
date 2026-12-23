@@ -2,10 +2,10 @@
   "$schema": "https://opencode.ai/config.json",
   "agents": {
     "plan": {
-      "model": "opencode/hy4-flash-free#high",
+      "model": "opencode/hy4-flash-free",
       "fallback_models": [
-        "opencode/deepseek-v4.1-flash-free#high",
-        "opencode/flint-v1.1-free"
+        "opencode/muse-ember-1.1-free",
+        "opencode/deepseek-v4.1-flash-free"
       ],
       "instructions": "AGENTS.md",
       "temperature": 0.3,
@@ -28,6 +28,30 @@
         "context": 64000,
         "output": 16384
       }
+    },
+    "review": {
+      "description": "Post-build adversarial diff, invariant, edge-case, and test-coverage reviewer",
+      "mode": "subagent",
+      "model": "opencode/muse-ember-1.1-free",
+      "fallback_models": [
+        "opencode/subq-savant-1.4-free",
+        "opencode/deepseek-v4.1-flash-free"
+      ],
+      "instructions": "AGENTS.md",
+      "system": "Audit the recent build strictly against the approved plan and repository conventions. Focus on regressions, logic bugs, edge cases, contract/API mismatches, and missing tests. Do not modify files; return prioritized findings with file and line references.",
+      "temperature": 0.1,
+      "reasoning_effort": "high",
+      "limit": {
+        "context": 128000,
+        "output": 16384
+      },
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
     }
   }
 }
