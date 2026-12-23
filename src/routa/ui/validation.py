@@ -4,31 +4,19 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from pydantic import ValidationError
 
-from routa.io.mapping.snapshot import payload_to_domain
-from routa.schemas.instance import InstanceValidationError, InstanceViolation
-from routa.sim.scenario import Scenario, parse_scenario
+from routa.io.contracts import (
+    Scenario,
+    parse_scenario,
+    validate_payload_relations,
+)
 
 _ROOT_PATH = "<root>"
 _JSON_PATH = "<json>"
 
-_VIOLATION_PATHS: Dict[InstanceViolation, str] = {
-    InstanceViolation.DUPLICATE_NODE_ID: "payload.nodes",
-    InstanceViolation.DUPLICATE_VEHICLE_ID: "payload.vehicles",
-    InstanceViolation.DUPLICATE_PRIOR_ASSIGNMENT: "payload.prior_assignments",
-    InstanceViolation.NODE_ID_MISMATCH: "payload.nodes",
-    InstanceViolation.VEHICLE_ID_MISMATCH: "payload.vehicles",
-    InstanceViolation.UNKNOWN_DEPOT: "payload.vehicles",
-    InstanceViolation.DEPOT_NOT_DEPOT: "payload.vehicles",
-    InstanceViolation.INVALID_LOCK_ENDPOINT: "payload.locked_arcs",
-    InstanceViolation.LOCK_SELF_LOOP: "payload.locked_arcs",
-    InstanceViolation.LOCK_CONFLICT: "payload.locked_arcs",
-    InstanceViolation.DANGLING_PRIOR_ASSIGNMENT: "payload.prior_assignments",
-    InstanceViolation.UNKNOWN_PRIOR_VEHICLE: "payload.prior_assignments",
-}
 
 
 @dataclass(frozen=True)
@@ -148,13 +136,11 @@ def validate_scenario_dict(document: Any) -> ScenarioValidationResult:
     except ValidationError as exc:
         issues.extend(_pydantic_issues(exc))
     if scenario is not None:
-        try:
-            payload_to_domain(scenario.payload)
-        except InstanceValidationError as exc:
+        for relation_issue in validate_payload_relations(scenario.payload):
             issues.append(
                 ScenarioIssue(
-                    path=_VIOLATION_PATHS[exc.violation],
-                    message=str(exc),
+                    path=relation_issue.path,
+                    message=relation_issue.message,
                 )
             )
     valid = scenario is not None and not issues

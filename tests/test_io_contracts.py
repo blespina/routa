@@ -11,6 +11,7 @@ from routa.io.contracts import (
     HostObservationDTO,
     NodeDTO,
     NodeKind,
+    PayloadViolation,
     PublicErrorDTO,
     RouteDTO,
     RuntimeObservationDTO,
@@ -21,6 +22,7 @@ from routa.io.contracts import (
     StepResultDTO,
     TimeWindowDTO,
     VehicleDTO,
+    validate_payload_relations,
 )
 from routa.io.mapping import DomainSimulation, payload_to_domain
 from routa.schemas.instance import NodeType
@@ -257,3 +259,16 @@ def test_runtime_statistics_reject_non_finite_and_duplicate_names() -> None:
             host=host,
             statistics=(RuntimeStatisticDTO(name="x", value=float("nan")),),
         )
+
+
+def test_dto_relation_validator_returns_typed_issues(payload_factory) -> None:
+    """Contract-owned relational validation returns typed path-bearing issues."""
+    data = payload_factory().model_dump(mode="json")
+    data["vehicles"][0]["depot_id"] = 999
+    payload = SimulationPayloadDTO.model_validate_json(json.dumps(data))
+
+    issues = validate_payload_relations(payload)
+    assert len(issues) == 1
+    assert issues[0].violation is PayloadViolation.UNKNOWN_DEPOT
+    assert issues[0].path == "payload.vehicles"
+    assert "999" in issues[0].message

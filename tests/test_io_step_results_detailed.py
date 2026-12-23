@@ -8,8 +8,11 @@ from routa.io.contracts import (
     SimulationPayloadDTO,
     StepOutcome,
 )
-from routa.io.mapping import solve_snapshot, solve_snapshot_detailed
-from routa.io.mapping.step import StepExecution
+from routa.runner.step import (
+    StepExecution,
+    solve_snapshot,
+    solve_snapshot_detailed,
+)
 from routa.schemas.solution import (
     RouteAssignment,
     RoutingSolution,

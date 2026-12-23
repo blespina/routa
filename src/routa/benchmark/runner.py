@@ -1285,16 +1285,9 @@ def _child_main() -> int:
 def _warmup_main() -> int:
     """Entry point for the benchmark warm-up child process."""
     try:
-        import pyomo.environ as pyo
-    except Exception:
-        return 0
-    try:
-        model = pyo.ConcreteModel()
-        model.x = pyo.Var(bounds=(0.0, 10.0))
-        model.objective = pyo.Objective(expr=model.x)
-        model.constraint = pyo.Constraint(expr=model.x >= 1.0)
-        solver = pyo.SolverFactory("highs")
-        solver.solve(model, tee=False)
+        from routa.solvers.highs_adapter import run_highs_warmup
+
+        run_highs_warmup()
     except Exception:
         return 0
     return 0

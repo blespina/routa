@@ -1,4 +1,4 @@
-"""Routing instance definitions and schemas."""
+"""Routing instance domain models and relational validation."""
 
 from enum import Enum
 from typing import Dict, List, Tuple

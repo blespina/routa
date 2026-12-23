@@ -11,21 +11,21 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed
 
-from routa.io.canonical import canonical_json_text
-from routa.io.contracts import PublicErrorDTO
-from routa.io.contracts.audit import AuditRecordDTO
-from routa.io.contracts.plan import SchedulePlanDTO
-from routa.io.contracts.results import StepResultDTO
-from routa.server.errors import ValidationErrorDTO
-from routa.server.protocol import (
+from routa.io.contracts import (
     SCHEMA_VERSION,
+    AuditRecordDTO,
     CancelPayload,
     ClientEnvelope,
     HandshakeResponsePayload,
+    PublicErrorDTO,
+    Scenario,
+    SchedulePlanDTO,
     ServerEnvelope,
     StartSimulationPayload,
+    StepResultDTO,
+    ValidationErrorDTO,
+    canonical_json_text,
 )
-from routa.sim.scenario import Scenario
 
 DEFAULT_WS_URL = "ws://127.0.0.1:8765"
 

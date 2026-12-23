@@ -10,12 +10,9 @@ from routa.io.contracts import (
     RuntimeStatisticDTO,
     StepResultDTO,
 )
-from routa.io.mapping import (
-    audit_record_to_dto,
-    plan_to_dto,
-    step_result_from_solution,
-)
+from routa.io.mapping import audit_record_to_dto, plan_to_dto
 from routa.runner import ResultSink
+from routa.runner.step import step_result_from_solution
 from routa.server.envelope import EnvelopeFactory
 from routa.server.session import RunHandle
 from routa.server.sink import WebSocketSink

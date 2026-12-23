@@ -10,11 +10,8 @@ from routa.io.contracts import (
     SimulationPayloadDTO,
     StepOutcome,
 )
-from routa.io.mapping import (
-    DomainSimulation,
-    payload_to_domain,
-    solve_snapshot,
-)
+from routa.io.mapping import DomainSimulation, payload_to_domain
+from routa.runner.step import solve_snapshot
 from routa.schemas.instance import (
     InstanceValidationError,
     InstanceViolation,

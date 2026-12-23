@@ -1,4 +1,4 @@
-"""Unit tests for Routing schemas and GreedyHeuristicSolver."""
+"""Unit tests for routing models and GreedyHeuristicSolver."""
 
 import pytest
 
@@ -14,7 +14,7 @@ from routa.solvers.greedy_heuristic_solver import GreedyHeuristicSolver
 
 
 def test_schema_serialization() -> None:
-    """Test Pydantic schemas serialization and deserialization."""
+    """Test Pydantic model serialization and deserialization."""
     node1 = Node(
         id=0, x=0.0, y=0.0, demand=0.0,
         time_window=(0.0, 100.0), service_time=0.0,

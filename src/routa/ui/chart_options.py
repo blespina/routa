@@ -5,10 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 
-from routa.io.contracts.enums import NodeKind
-from routa.io.contracts.plan import SchedulePlanDTO
-from routa.io.contracts.snapshot import NodeDTO
-from routa.sim.scenario import Scenario
+from routa.io.contracts import (
+    NodeDTO,
+    NodeKind,
+    Scenario,
+    SchedulePlanDTO,
+)
 
 _NODE_KIND_ORDER = (NodeKind.DEPOT, NodeKind.CUSTOMER, NodeKind.STATION)
 

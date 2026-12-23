@@ -1,11 +1,15 @@
 # Stateless Server (`routa serve`)
 
 The server track in `src/routa/server/` exposes the shared rolling-horizon
-runner over a stateless WebSocket endpoint. Its wire protocol is server-local:
-the published contracts in `routa.io.contracts` and
-`schemas/transport-v1.schema.json` are unchanged. The session envelope uses
-`schema_version` as the control-plane version, while embedded published DTOs
-carry their own `contract_version: "1"` data-plane version.
+runner over a stateless WebSocket endpoint. Its session envelope and command
+payload contracts live with the shared contracts in
+`routa.io.contracts.session` (re-exported by `routa.server.protocol` and
+`routa.server.errors` for compatibility), but they are the server-local
+control-plane protocol: the published `WsEnvelope` contract in
+`routa.io.contracts.envelope` and `schemas/transport-v1.schema.json` are
+unchanged. The session envelope uses `schema_version` as the control-plane
+version, while embedded published DTOs carry their own `contract_version: "1"`
+data-plane version.
 
 ## Running the Server
 

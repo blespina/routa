@@ -18,11 +18,11 @@ from routa.io.contracts.audit import (
 from routa.io.contracts.enums import StepOutcome
 from routa.io.contracts.snapshot import SimulationPayloadDTO
 from routa.io.mapping.audit import audit_record_to_dto
-from routa.io.mapping.step import (
+from routa.runner.protocol import ResultSink
+from routa.runner.step import (
     solve_snapshot_detailed,
     step_result_from_internal_error,
 )
-from routa.runner.protocol import ResultSink
 from routa.schemas.solution import RoutingSolution
 from routa.solvers.base import BaseSolver
 

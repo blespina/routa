@@ -90,7 +90,7 @@ finite numbers.
 | `run_id` | yes | Non-empty, filesystem-safe directory name. |
 | `payload` | yes | Strictly validated `SimulationPayloadDTO`. |
 | `epochs` | no | Non-negative strictly ascending times; defaults to `[0.0]`; at least one epoch. |
-| `events` | no | Reserved opaque placeholder array; preserved but not interpreted. |
+| `events` | no | Reserved typed finite JSON placeholder array; preserved but not interpreted. |
 | `events_file` | no | Reserved opaque placeholder path; preserved but never opened or checked. |
 
 There is no solver selection field and no state or event option.
@@ -140,7 +140,8 @@ files and prints nothing to stdout. Failures print one concise line to stderr.
 ## Future: Local Events and Simulation State
 
 Events and simulation-state evolution are intentionally out of scope for this
-track. `events` and `events_file` are accepted as opaque placeholders so
-scenarios can reserve those names, but they are not loaded, validated, or
+track. `events` is structurally validated as a typed finite JSON placeholder
+tree (`ScenarioEventValue`), and `events_file` is preserved as an opaque path,
+so scenarios can reserve those names; neither is interpreted, loaded, or
 applied. Future work will add event contracts and owned state operations before
 local event application is enabled.

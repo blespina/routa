@@ -109,7 +109,7 @@ routa sim scenario.json --out runs
 `trace.jsonl`, `plan.json`, and `audit.json` under `<out>/<run_id>/`, and
 returns exit codes `0` (success), `1` (hard step failure), or `2` (invalid
 scenario/IO input). Scenario `events` and `events_file` fields are reserved
-opaque placeholders and are not applied yet. See [`docs/sim.md`](docs/sim.md)
+typed placeholders (finite JSON values for `events`) and are not applied yet. See [`docs/sim.md`](docs/sim.md)
 for the scenario schema, runner semantics, and output format.
 
 ### Stateless Server

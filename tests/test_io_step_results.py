@@ -19,6 +19,8 @@ from routa.io.mapping import (
     plan_to_dto,
     public_error,
     public_error_from_domain_error,
+)
+from routa.runner.step import (
     solve_snapshot,
     step_result_from_internal_error,
     step_result_from_solution,

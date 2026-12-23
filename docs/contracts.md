@@ -27,12 +27,15 @@ src/routa/io/
     errors.py     # Public error categories, codes, and payloads
     audit.py      # Reproducible and runtime audit groups
     envelope.py   # WsEnvelope and discriminated payload variants
+    scenario.py   # Scenario local contract, loaders, and validation
+    session.py    # Local session envelopes, command payloads, validation errors
+    validation.py # Pure DTO relational validation with typed issues
   mapping/
     snapshot.py   # payload_to_domain
     plan.py       # plan_to_dto and plan_to_domain
-    step.py       # step results and solve_snapshot orchestration
     audit.py      # audit_record_to_dto and reproducible digest
     errors.py     # MappingError and safe error translation
+runner/step.py    # solve_snapshot orchestration and step result mapping
   canonical.py    # Canonical JSON text, bytes, and SHA-256 digests
   schema.py       # Deterministic JSON Schema generation and drift check
 ```
@@ -134,14 +137,18 @@ open metadata dictionary.
 | --- | --- |
 | Types, required fields, bounds, discriminators, non-finite values | DTO validation and exported JSON Schema |
 | Self-contained cross-field checks within one message | Server-side DTO validation; documented in schema, not expressible in generated JSON Schema |
-| Duplicate IDs, unknown depots, invalid lock endpoints, lock conflicts, dangling prior assignments | Domain validation (`validate_instance_relations`) |
+| Duplicate IDs, unknown depots, invalid lock endpoints, lock conflicts, dangling prior assignments | Contract DTO relation validator (`validate_payload_relations`) for UI/scenario checks; domain mapping and `validate_instance_relations` remain authoritative for domain objects |
 | Capacity, time windows, resources, coverage, locked-arc feasibility | Solver and independent validator |
 | Canonical ordering and formatting | Output mappers and the canonical serializer |
 
 Relational routing-instance checks live with the domain structures they
-constrain in `routa.schemas.instance`. `payload_to_domain` invokes that
-validation instead of duplicating it, and duplicate record IDs are rejected
-while rebuilding domain dictionaries.
+constrain in `routa.schemas.instance`. The contract-owned
+`routa.io.contracts.validation.validate_payload_relations` also exposes a pure
+DTO-level validator returning typed `PayloadRelationIssue` records (with
+dotted paths and no domain imports), which the UI uses for scenario validation
+without mapping to domain objects. `payload_to_domain` still maps through the
+domain, invokes `validate_instance_relations`, and rejects duplicate record
+IDs while rebuilding domain dictionaries.
 
 Server-side DTO checks that are not encoded as JSON Schema constraints include:
 
@@ -227,8 +234,10 @@ mapping or solver failures map to the safe `internal_error` category.
 
 ## Snapshot-Solving Vertical Slice
 
-`routa.io.mapping` contains explicit mappers only; domain objects never
-serialize themselves across the boundary.
+`routa.io.mapping` contains explicit DTO-to-domain and domain-to-DTO mappers
+only; domain objects never serialize themselves across the boundary.
+Orchestration that calls solvers lives in `routa.runner.step`, so `routa.io`
+imports no solver, runner, server, or UI modules.
 
 1. `payload_to_domain(payload)` validates record uniqueness, rebuilds domain
    `RoutingInstance` and `SolverConfig`, runs domain relational validation, and
@@ -240,12 +249,14 @@ serialize themselves across the boundary.
    collections, excludes diagnostics, and does not certify feasibility. Values
    without a faithful representation raise `MappingError` rather than emitting a
    partial or defaulted plan.
-4. `step_result_from_solution(solution)` converts feasibility into `valid_plan`
-   or `infeasible` without exposing domain objects.
-5. `solve_snapshot(payload, solver)` maps, solves, and maps back to a public
-   `StepResultDTO`, translating malformed/domain/internal failures to safe
-   outcomes. `plan_to_domain(plan)` reconstructs plan-level domain fields for
-   lossless representable round trips.
+4. `routa.runner.step.step_result_from_solution(solution)` converts feasibility
+   into `valid_plan` or `infeasible` without exposing domain objects.
+5. `routa.runner.step.solve_snapshot(payload, solver)` maps, solves, and maps
+   back to a public `StepResultDTO`, translating malformed/domain/internal
+   failures to safe outcomes; `solve_snapshot_detailed` additionally returns the
+   solved domain solution inside `StepExecution` for runner callbacks.
+   `plan_to_domain(plan)` reconstructs plan-level domain fields for lossless
+   representable round trips.
 
 ## JSON Schema Publication
 
@@ -276,14 +287,32 @@ Event contracts (Milestone 3 of the transport plan) are not published yet.
 The current domain has no operation that applies an event and no owned
 simulation state machine, replay semantics, or transport implementation.
 Adding `EventDTO` variants now would define wire semantics without backing
-domain operations. When those exist, event contracts will use the same
-immutable base, strict validation, canonicalization, and envelope rules, with a
-discriminated union limited to supported event kinds and explicit mapping to
-domain operations.
+domain operations. Until then, `InjectEventPayload.event` is restricted to a
+strict typed `EventValue` alias (finite JSON scalars or arrays only), and
+`Scenario.events` is restricted to a strict typed `ScenarioEventValue` alias
+(finite JSON scalars, arrays, and string-keyed mappings) for reserved local
+placeholders. Both reject non-finite numbers and unsupported values. When
+event operations exist, event contracts will use the same immutable base,
+strict validation, canonicalization, and envelope rules, with a discriminated
+union limited to supported event kinds and explicit mapping to domain
+operations.
 
-The stateless server in `src/routa/server/` uses a server-local session
-protocol and does not modify these published contracts or
-`schemas/transport-v1.schema.json`. Its `inject_event` command structurally
-validates the envelope and event body, then returns an explicit
-`validation_error` (`unsupported_event`) without mutating state until domain
-event operations exist. See [Stateless Server](serve.md) for details.
+## Published Envelope and Local Session Protocol
+
+The published streamed-message contract remains `WsEnvelope` in
+`routa.io.contracts.envelope`, generated into
+`schemas/transport-v1.schema.json`. It carries a `contract_version` and a
+discriminated typed `payload` variant.
+
+The stateless server in `src/routa/server/` uses a separate server-local
+session protocol owned by `routa.io.contracts.session` (with compatibility
+re-exports in `routa.server.protocol` and `routa.server.errors`, so UI and
+server code share the same typed definitions without UI importing server
+code). Its `ClientEnvelope`/`ServerEnvelope` use `schema_version`, explicit
+`kind`, and typed command payloads; embedded published DTOs still carry their
+own `contract_version: "1"`. This local session schema is not emitted by
+`routa.io.schema` and does not modify `schemas/transport-v1.schema.json`. Its
+`inject_event` command structurally validates the envelope and typed event
+body, then returns an explicit `validation_error` (`unsupported_event`)
+without mutating state until domain event operations exist. See
+[Stateless Server](serve.md) for details.

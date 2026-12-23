@@ -1,6 +1,5 @@
 """Concrete Exact Branch-and-Cut MILP solver using Pyomo and HiGHS for D-MDVRPTW."""
 
-import math
 import time
 from typing import Dict, List, Optional
 
@@ -12,8 +11,10 @@ from routa.schemas.solution import (
     RoutingSolution,
     SolutionMetrics,
     SolverConfig,
+    StatisticValue,
 )
 from routa.solvers.base import BaseSolver
+from routa.solvers.highs_adapter import extract_highs_diagnostics
 from routa.utils.objective import calculate_solution_objective
 from routa.utils.preprocessor import (
     calculate_edge_resource_consumption,
@@ -454,7 +455,7 @@ def _build_algorithm_stats(
     arc_count: int,
     opt: object,
     results: object,
-) -> Dict[str, object]:
+) -> Dict[str, StatisticValue]:
     """Build solver diagnostic statistics from a HiGHS solve.
 
     Parameters
@@ -476,83 +477,25 @@ def _build_algorithm_stats(
 
     Returns
     -------
-    Dict[str, object]
-        Backward-compatible diagnostic statistics.
+    Dict[str, StatisticValue]
+        Backward-compatible typed diagnostic statistics.
     """
-    stats: Dict[str, object] = {
+    diagnostics = extract_highs_diagnostics(opt=opt, results=results)
+    stats: Dict[str, StatisticValue] = {
         "model_build_s": float(model_build_s),
         "highs_solve_s": float(highs_solve_s),
         "validation_s": float(validation_s),
         "warm_start_used": bool(warm_start_used),
         "arc_count": int(arc_count),
     }
-
-    termination_condition = None
-    if results is not None:
-        try:
-            termination_condition = str(results.solver.termination_condition)
-        except Exception:
-            termination_condition = None
-    if termination_condition is not None:
-        stats["termination_condition"] = termination_condition
-
-    info = None
-    if opt is not None:
-        solver_model = getattr(opt, "_solver_model", None)
-        if solver_model is not None:
-            try:
-                info = solver_model.getInfo()
-            except Exception:
-                info = None
-    if info is not None:
-        for attribute, key in (
-            ("mip_gap", "mip_gap"),
-            ("mip_dual_bound", "mip_dual_bound"),
-            ("mip_node_count", "mip_node_count"),
-        ):
-            try:
-                value = getattr(info, attribute)
-            except Exception:
-                continue
-            if value is None:
-                continue
-            if isinstance(value, float) and not math.isfinite(value):
-                continue
-            if key == "mip_node_count":
-                stats[key] = int(value)
-            else:
-                stats[key] = float(value)
-
-    if results is not None:
-        try:
-            lower_bound = results.problem.lower_bound
-            upper_bound = results.problem.upper_bound
-        except Exception:
-            lower_bound = None
-            upper_bound = None
-        if "mip_dual_bound" not in stats and lower_bound is not None:
-            try:
-                lower_value = float(lower_bound)
-            except (TypeError, ValueError):
-                lower_value = None
-            if lower_value is not None and math.isfinite(lower_value):
-                stats["mip_dual_bound"] = lower_value
-        if "mip_gap" not in stats and lower_bound is not None and upper_bound is not None:
-            try:
-                lower_value = float(lower_bound)
-                upper_value = float(upper_bound)
-            except (TypeError, ValueError):
-                lower_value = None
-                upper_value = None
-            if (
-                lower_value is not None
-                and upper_value is not None
-                and abs(upper_value) > 1e-12
-            ):
-                gap = abs(upper_value - lower_value) / abs(upper_value)
-                if math.isfinite(gap):
-                    stats["mip_gap"] = float(gap)
-
+    if diagnostics.termination_condition is not None:
+        stats["termination_condition"] = diagnostics.termination_condition
+    if diagnostics.mip_gap is not None:
+        stats["mip_gap"] = diagnostics.mip_gap
+    if diagnostics.mip_dual_bound is not None:
+        stats["mip_dual_bound"] = diagnostics.mip_dual_bound
+    if diagnostics.mip_node_count is not None:
+        stats["mip_node_count"] = diagnostics.mip_node_count
     return stats
 
 

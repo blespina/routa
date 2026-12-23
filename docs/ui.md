@@ -89,9 +89,15 @@ and on explicit **Validate**:
 1. Structural validation: `json.loads` (JSON mode) or
    `Scenario.model_validate` / `parse_scenario` (form mode) with strict
    Pydantic contracts (`extra="forbid"`, strict types).
-2. Relational checks: `payload_to_domain(scenario.payload)` rejects duplicate
-   entity IDs, unknown or non-depot vehicle references, invalid lock
-   endpoints, lock conflicts, and dangling prior assignments.
+2. Relational checks: the contract-owned
+   `validate_payload_relations(scenario.payload)` rejects duplicate entity
+   IDs, unknown or non-depot vehicle references, invalid lock endpoints, lock
+   conflicts, and dangling prior assignments without importing domain models.
+
+`routa.ui` modules depend only on `routa.io.contracts` and `routa.ui.*` (plus
+standard-library and NiceGUI/WebSocket dependencies), so the HMI remains
+decoupled from server, simulation, runner, solver, and domain implementation
+modules.
 
 Issues are reported with dotted paths (for example
 `payload.nodes.1.time_window.latest`) and, for malformed JSON text, with
@@ -157,7 +163,7 @@ Cartesian frame derived once from the scenario nodes:
 flowchart LR
     F[Structured Form default] -->|shared document dict| J[JSON ui.codemirror]
     J -->|valid JSON sync| F
-    F --> V[validation.py<br/>Scenario + payload_to_domain]
+    F --> V[validation.py<br/>Scenario + validate_payload_relations]
     J --> V
     V -->|valid Scenario| C[ws_client.py<br/>handshake → start_simulation / cancel]
     V --> B[chart_options.py<br/>scenario-derived fixed x/y bounds]
