@@ -119,7 +119,7 @@ fixed rolling-horizon pipeline over a stateless per-connection session:
 
 ```bash
 pip install -e ".[serve]"
-routa serve --host 127.0.0.1 --port 8765 --max-size 1048576
+routa serve start --host 127.0.0.1 --port 8765 --max-size 1048576
 ```
 
 Clients complete a strict `schema_handshake`, then send `start_simulation`,
@@ -204,7 +204,7 @@ The project uses `Make` to simplify running common tasks:
 - **Run the stateless WebSocket simulation server:**
   ```bash
   pip install -e ".[serve]"
-  routa serve --host 127.0.0.1 --port 8765 --max-size 1048576
+  routa serve start --host 127.0.0.1 --port 8765 --max-size 1048576
   ```
 - **Run the solver benchmark suite:**
   ```bash

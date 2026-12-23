@@ -13,12 +13,24 @@ data-plane version.
 
 ## Running the Server
 
-Install the optional WebSocket dependency and start the server:
+Install the optional WebSocket dependency and manage the server with the
+`serve` command group:
 
 ```bash
 pip install -e ".[serve]"
-routa serve --host 127.0.0.1 --port 8765 --max-size 1048576
+routa serve            # prints usage
+routa serve start --host 127.0.0.1 --port 8765 --max-size 1048576
+routa serve status
+routa serve stop
 ```
+
+`routa serve` without a subcommand prints usage and exits 0. The `start`
+subcommand spawns the server as a background process and records the pid
+and endpoint in a JSON state file (default: the system temporary
+directory, `routa-serve.pid`). `status` reports whether a daemon is
+running, and `stop` terminates it. Calling `start` while a daemon is
+already running prints the existing pid and port and exits 0 without
+spawning a second process.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -26,9 +38,20 @@ routa serve --host 127.0.0.1 --port 8765 --max-size 1048576
 | `--port` | `8765` | Bind port. |
 | `--max-size` | `1048576` | Maximum incoming WebSocket message size in bytes. |
 
-Successful startup prints nothing to stdout. Startup failures print one
-concise line to stderr and exit nonzero. `KeyboardInterrupt` shuts down
-gracefully with exit code `0`.
+The flags are accepted by `routa serve start`; the background child runs
+`python -m routa.server --host ... --port ... --max-size ...`, which runs
+the server in the foreground until interrupted.
+
+Startup of the daemon prints
+`routa serve started (pid N, port P)`. `routa serve status` prints
+`routa serve is running (pid N, port P)` (exit code 0) or
+`routa serve is not running` (exit code 1). `routa serve stop` prints
+`routa serve stopped (pid N, port P)` (exit code 0) or
+`routa serve is not running` on stderr with exit code 1.
+
+The foreground server itself prints nothing to stdout on successful
+startup. Startup failures print one concise line to stderr and exit
+nonzero. `KeyboardInterrupt` shuts down gracefully with exit code `0`.
 
 ## Session Envelope
 
