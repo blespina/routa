@@ -18,22 +18,22 @@ from routa.ui.form_state import (
 
 _NODE_KINDS = [kind.value for kind in NodeKind]
 
-_SCALAR_TEXT_FIELDS = (
-    "run_id",
-    "payload.simulation_id",
+_GRID_CLASSES = "routa-field-grid grid grid-cols-2 gap-x-2 gap-y-1 w-full min-w-0"
+_CARD_CLASSES = (
+    "w-full min-w-0 p-2 gap-1 border border-slate-300 "
+    "bg-white shadow-none rounded-md"
 )
-_SCALAR_NUMBER_FIELDS = (
-    "payload.time_horizon",
-    "payload.reassignment_weight",
-    "payload.solver_config.max_iterations",
-    "payload.solver_config.time_limit",
-    "payload.solver_config.random_seed",
-    "payload.solver_config.mip_rel_gap",
+_SECTION_LABEL_CLASSES = (
+    "text-xs font-semibold uppercase tracking-wide text-slate-600"
 )
+_SECONDARY_CLASSES = "border-slate-400 text-slate-800"
+_DESTRUCTIVE_CLASSES = "text-red-800 border-red-400"
 
 
-def build_form(document: dict[str, Any], on_change: Callable[[], None]) -> None:
-    """Build the Structured Form bound to ``document``.
+def build_scenario_panel(
+    document: dict[str, Any], on_change: Callable[[], None]
+) -> None:
+    """Build the Scenario tab panel bound to ``document``.
 
     Parameters
     ----------
@@ -42,16 +42,225 @@ def build_form(document: dict[str, Any], on_change: Callable[[], None]) -> None:
     on_change : Callable[[], None]
         Callback invoked after any document mutation.
     """
-    with ui.card():
-        ui.label("Structured Form")
-        _bind_text_fields(document, on_change, _SCALAR_TEXT_FIELDS)
-        _bind_number_fields(document, on_change, _SCALAR_NUMBER_FIELDS)
-        _bind_epochs(document, on_change)
-        _bind_node_rows(document, on_change)
-        _bind_vehicle_rows(document, on_change)
-        _bind_locked_arc_rows(document, on_change)
-        _bind_prior_assignment_rows(document, on_change)
-        _bind_solver_params(document, on_change)
+    container = ui.column().classes("w-full min-w-0 gap-2")
+
+    def render() -> None:
+        container.clear()
+        with container:
+            with ui.card().classes(_CARD_CLASSES):
+                ui.label("Scenario").classes(_SECTION_LABEL_CLASSES)
+                with ui.element("div").classes(_GRID_CLASSES):
+                    _build_text_input(document, "run_id", "run_id", on_change)
+                    _build_epochs_input(document, on_change)
+                ui.label(
+                    f"scenario_version: {_text_value(get_field(document, 'scenario_version'))}"
+                ).classes("text-xs font-mono text-slate-600")
+            with ui.card().classes(_CARD_CLASSES):
+                ui.label("Payload").classes(_SECTION_LABEL_CLASSES)
+                with ui.element("div").classes(_GRID_CLASSES):
+                    _build_text_input(
+                        document,
+                        "payload.simulation_id",
+                        "simulation_id",
+                        on_change,
+                    )
+                    _build_number_input(
+                        document,
+                        "payload.time_horizon",
+                        "time_horizon",
+                        on_change,
+                    )
+                    _build_number_input(
+                        document,
+                        "payload.reassignment_weight",
+                        "reassignment_weight",
+                        on_change,
+                    )
+                ui.label(
+                    f"contract_version: {_text_value(get_field(document, 'payload.contract_version'))}"
+                ).classes("text-xs font-mono text-slate-600")
+            with ui.card().classes(_CARD_CLASSES):
+                ui.label("Solver config").classes(_SECTION_LABEL_CLASSES)
+                with ui.element("div").classes(_GRID_CLASSES):
+                    _build_number_input(
+                        document,
+                        "payload.solver_config.max_iterations",
+                        "max_iterations",
+                        on_change,
+                    )
+                    _build_number_input(
+                        document,
+                        "payload.solver_config.time_limit",
+                        "time_limit",
+                        on_change,
+                    )
+                    _build_number_input(
+                        document,
+                        "payload.solver_config.random_seed",
+                        "random_seed",
+                        on_change,
+                    )
+                    _build_number_input(
+                        document,
+                        "payload.solver_config.mip_rel_gap",
+                        "mip_rel_gap",
+                        on_change,
+                    )
+                ui.label("Algorithm parameters").classes(
+                    "text-xs font-medium text-slate-600 mt-1"
+                )
+                parameters = document["payload"]["solver_config"]["algorithm_params"]
+                if not parameters:
+                    ui.label("No algorithm parameters").classes(
+                        "text-xs text-slate-500"
+                    )
+                for index in range(len(parameters)):
+                    _build_algorithm_param_row(
+                        document, index, on_change, render
+                    )
+                _secondary_button(
+                    "Add parameter",
+                    lambda: _add_algorithm_param(document, on_change, render),
+                    icon="add",
+                )
+
+    render()
+
+
+def build_nodes_panel(
+    document: dict[str, Any], on_change: Callable[[], None]
+) -> None:
+    """Build the Nodes tab panel of repeatable node cards.
+
+    Parameters
+    ----------
+    document : dict[str, Any]
+        Shared scenario document mapping.
+    on_change : Callable[[], None]
+        Callback invoked after any document mutation.
+    """
+    container = ui.column().classes("w-full min-w-0 gap-2")
+
+    def render() -> None:
+        container.clear()
+        with container:
+            nodes = document["payload"]["nodes"]
+            if not nodes:
+                ui.label("No nodes").classes("text-xs text-slate-500")
+            for index in range(len(nodes)):
+                _build_node_row(document, index, on_change, render)
+            _secondary_button(
+                "Add node",
+                lambda: _add_node(document, on_change, render),
+                icon="add",
+            )
+
+    render()
+
+
+def build_vehicles_panel(
+    document: dict[str, Any], on_change: Callable[[], None]
+) -> None:
+    """Build the Vehicles tab panel of repeatable vehicle cards.
+
+    Parameters
+    ----------
+    document : dict[str, Any]
+        Shared scenario document mapping.
+    on_change : Callable[[], None]
+        Callback invoked after any document mutation.
+    """
+    container = ui.column().classes("w-full min-w-0 gap-2")
+
+    def render() -> None:
+        container.clear()
+        with container:
+            vehicles = document["payload"]["vehicles"]
+            if not vehicles:
+                ui.label("No vehicles").classes("text-xs text-slate-500")
+            for index in range(len(vehicles)):
+                _build_vehicle_row(document, index, on_change, render)
+            _secondary_button(
+                "Add vehicle",
+                lambda: _add_vehicle(document, on_change, render),
+                icon="add",
+            )
+
+    render()
+
+
+def build_events_panel(
+    document: dict[str, Any], on_change: Callable[[], None]
+) -> None:
+    """Build the Events tab panel with arcs and prior assignments.
+
+    Parameters
+    ----------
+    document : dict[str, Any]
+        Shared scenario document mapping.
+    on_change : Callable[[], None]
+        Callback invoked after any document mutation.
+    """
+    container = ui.column().classes("w-full min-w-0 gap-2")
+
+    def render() -> None:
+        container.clear()
+        with container:
+            node_ids = [
+                get_field(document, f"payload.nodes.{index}.id")
+                for index in range(len(document["payload"]["nodes"]))
+            ]
+            vehicle_ids = [
+                get_field(document, f"payload.vehicles.{index}.id")
+                for index in range(len(document["payload"]["vehicles"]))
+            ]
+            with ui.card().classes(_CARD_CLASSES):
+                ui.label("Locked arcs").classes(_SECTION_LABEL_CLASSES)
+                arcs = document["payload"]["locked_arcs"]
+                if not arcs:
+                    ui.label("No locked arcs").classes("text-xs text-slate-500")
+                for index in range(len(arcs)):
+                    _build_locked_arc_row(
+                        document, index, node_ids, on_change, render
+                    )
+                _secondary_button(
+                    "Add locked arc",
+                    lambda: _add_locked_arc(document, on_change, render),
+                    icon="add",
+                )
+            with ui.card().classes(_CARD_CLASSES):
+                ui.label("Prior assignments").classes(_SECTION_LABEL_CLASSES)
+                assignments = document["payload"]["prior_assignments"]
+                if not assignments:
+                    ui.label("No prior assignments").classes(
+                        "text-xs text-slate-500"
+                    )
+                for index in range(len(assignments)):
+                    _build_prior_assignment_row(
+                        document,
+                        index,
+                        node_ids,
+                        vehicle_ids,
+                        on_change,
+                        render,
+                    )
+                _secondary_button(
+                    "Add prior assignment",
+                    lambda: _add_prior_assignment(document, on_change, render),
+                    icon="add",
+                )
+            with ui.card().classes(_CARD_CLASSES):
+                ui.label("Connection").classes(_SECTION_LABEL_CLASSES)
+                ui.label(
+                    "Connection status is shown in the header WS badge."
+                ).classes("text-xs text-slate-600")
+            with ui.card().classes(_CARD_CLASSES):
+                ui.label("Events").classes(_SECTION_LABEL_CLASSES)
+                ui.label("Event injection not exposed").classes(
+                    "text-xs text-slate-600"
+                )
+
+    render()
 
 
 def _text_value(value: Any) -> str:
@@ -68,42 +277,123 @@ def _int_value(value: Any) -> str:
     return str(int(value))
 
 
-def _bind_text_fields(
-    document: dict[str, Any],
-    on_change: Callable[[], None],
-    paths: tuple[str, ...],
+def _describe_path(element: Any, path: str) -> Any:
+    """Attach the full contract path to a compact field."""
+    element.props(f'title="{path}"')
+    element.tooltip(path)
+    return element
+
+
+def _secondary_button(
+    text: str, on_click: Callable[[], Any], *, icon: str | None = None
+) -> ui.button:
+    """Build an outlined secondary button."""
+    button = ui.button(text, on_click=on_click, color=None, icon=icon)
+    button.props("outline flat").classes(_SECONDARY_CLASSES)
+    return button
+
+
+def _destructive_button(
+    text: str,
+    on_click: Callable[[], Any],
+    *,
+    icon: str = "delete",
+) -> ui.button:
+    """Build an outlined destructive button."""
+    button = ui.button(text, on_click=on_click, color=None, icon=icon)
+    button.props("outline").classes(_DESTRUCTIVE_CLASSES)
+    return button
+
+
+def _open_confirmation(
+    title: str,
+    message: str,
+    confirm_label: str,
+    on_confirm: Callable[[], Any],
 ) -> None:
-    """Bind string fields without silent coercion."""
-    for path in paths:
-        element = ui.input(label=path, value=_text_value(get_field(document, path)))
+    """Open a confirmation dialog before a destructive action."""
+    with ui.dialog() as dialog, ui.card().classes("gap-2 p-3"):
+        ui.label(title).classes("text-sm font-semibold text-slate-800")
+        ui.label(message).classes("text-xs text-slate-600")
+        with ui.row().classes("w-full justify-end gap-2"):
+            _secondary_button("Keep", dialog.close)
+            _destructive_button(confirm_label, _confirmed(dialog, on_confirm))
+    dialog.open()
 
-        def handler(event: Any, _path: str = path) -> None:
-            set_field(document, _path, event.value)
-            on_change()
 
-        element.on_value_change(handler)
+def _confirmed(
+    dialog: Any, on_confirm: Callable[[], Any]
+) -> Callable[[], Any]:
+    """Close a dialog before invoking the confirmed action."""
+
+    def handler() -> Any:
+        dialog.close()
+        return on_confirm()
+
+    return handler
 
 
-def _bind_number_fields(
+def _build_text_input(
     document: dict[str, Any],
+    path: str,
+    label: str,
     on_change: Callable[[], None],
-    paths: tuple[str, ...],
-) -> None:
-    """Bind numeric fields; empty inputs become ``None``."""
-    for path in paths:
-        element = ui.number(
-            label=path.split(".")[-1],
-            value=get_field(document, path),
-        )
+) -> Any:
+    """Bind a string field to a dense outlined input."""
+    element = ui.input(label=label, value=_text_value(get_field(document, path)))
 
-        def handler(event: Any, _path: str = path) -> None:
-            set_field(document, _path, event.value)
-            on_change()
+    def handler(event: Any) -> None:
+        set_field(document, path, event.value)
+        on_change()
 
-        element.on_value_change(handler)
+    element.on_value_change(handler)
+    element.props("dense outlined")
+    return _describe_path(element, path)
 
 
-def _bind_epochs(document: dict[str, Any], on_change: Callable[[], None]) -> None:
+def _build_number_input(
+    document: dict[str, Any],
+    path: str,
+    label: str,
+    on_change: Callable[[], None],
+) -> Any:
+    """Bind a numeric field without silent string coercion."""
+    element = ui.number(label=label, value=get_field(document, path))
+
+    def handler(event: Any) -> None:
+        set_field(document, path, event.value)
+        on_change()
+
+    element.on_value_change(handler)
+    element.props("dense outlined")
+    return _describe_path(element, path)
+
+
+def _build_int_input(
+    document: dict[str, Any],
+    path: str,
+    label: str,
+    on_change: Callable[[], None],
+) -> Any:
+    """Bind an integer-formatted text field with ``None`` on invalid text."""
+    element = ui.input(label=label, value=_int_value(get_field(document, path)))
+
+    def handler(event: Any) -> None:
+        try:
+            value: int | None = (
+                int(event.value) if event.value.strip() else None
+            )
+        except ValueError:
+            value = None
+        set_field(document, path, value)
+        on_change()
+
+    element.on_value_change(handler)
+    element.props("dense outlined")
+    return _describe_path(element, path)
+
+
+def _bind_epochs(document: dict[str, Any], on_change: Callable[[], None]) -> Any:
     """Bind the comma-separated epochs text input."""
     text = ",".join(str(epoch) for epoch in get_field(document, "epochs"))
     element = ui.input(label="epochs", value=text)
@@ -119,21 +409,23 @@ def _bind_epochs(document: dict[str, Any], on_change: Callable[[], None]) -> Non
         on_change()
 
     element.on_value_change(handler)
+    element.props("dense outlined")
+    return _describe_path(element, "epochs")
 
 
-def _bind_node_rows(document: dict[str, Any], on_change: Callable[[], None]) -> None:
-    """Bind the repeatable node row cards."""
-    for index in range(len(document["payload"]["nodes"])):
-        _build_node_row(document, index, on_change)
-    ui.button("Add node", on_click=lambda: _add_node(document, on_change))
-    for index in range(len(document["payload"]["nodes"])):
-        ui.button(
-            f"Remove node {index}",
-            on_click=lambda index=index: _remove_node(document, index),
-        )
+def _build_epochs_input(
+    document: dict[str, Any], on_change: Callable[[], None]
+) -> Any:
+    """Build and bind the epochs input."""
+    return _bind_epochs(document, on_change)
 
 
-def _add_node(document: dict[str, Any], on_change: Callable[[], None]) -> None:
+def _add_node(
+    document: dict[str, Any],
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
+) -> None:
+    """Append a blank node record and refresh the panel."""
     record = {
         "id": None,
         "x": None,
@@ -147,78 +439,116 @@ def _add_node(document: dict[str, Any], on_change: Callable[[], None]) -> None:
     }
     add_record(document, "payload.nodes", record)
     on_change()
+    rebuild()
 
 
-def _remove_node(document: dict[str, Any], index: int) -> None:
+def _remove_node(
+    document: dict[str, Any],
+    index: int,
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
+) -> None:
+    """Remove a node record and refresh the panel."""
     remove_record(document, "payload.nodes", index)
+    on_change()
+    rebuild()
 
 
 def _build_node_row(
-    document: dict[str, Any], index: int, on_change: Callable[[], None]
+    document: dict[str, Any],
+    index: int,
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
 ) -> None:
-    with ui.card():
-        ui.label(f"Node {index}")
-        id_input = ui.input(
-            "id", value=_int_value(get_field(document, f"payload.nodes.{index}.id"))
-        )
-
-        def id_handler(event: Any, index: int = index) -> None:
-            try:
-                value: int | None = int(event.value) if event.value.strip() else None
-            except ValueError:
-                value = None
-            set_field(document, f"payload.nodes.{index}.id", value)
-            on_change()
-
-        id_input.on_value_change(id_handler)
-        for path in (
-            f"payload.nodes.{index}.x",
-            f"payload.nodes.{index}.y",
-            f"payload.nodes.{index}.demand",
-            f"payload.nodes.{index}.service_time",
-            f"payload.nodes.{index}.deferral_penalty",
-            f"payload.nodes.{index}.time_window.earliest",
-            f"payload.nodes.{index}.time_window.latest",
+    """Build one compact node record card."""
+    with ui.card().classes(_CARD_CLASSES):
+        with ui.row(wrap=False).classes(
+            "w-full items-center justify-between gap-1"
         ):
-            element = ui.number(
-                label=path.split(".")[-1],
-                value=get_field(document, path),
+            ui.label(f"Node {index}").classes(
+                "text-xs font-semibold text-slate-700"
+            )
+            _destructive_button(
+                "Remove",
+                lambda: _open_confirmation(
+                    "Remove node?",
+                    f"Remove node {index} from the payload?",
+                    "Remove",
+                    lambda: _remove_node(document, index, on_change, rebuild),
+                ),
+            )
+        with ui.element("div").classes(_GRID_CLASSES):
+            _build_int_input(
+                document, f"payload.nodes.{index}.id", "id", on_change
+            )
+            _build_number_input(
+                document, f"payload.nodes.{index}.x", "x", on_change
+            )
+            _build_number_input(
+                document, f"payload.nodes.{index}.y", "y", on_change
+            )
+            _build_number_input(
+                document, f"payload.nodes.{index}.demand", "demand", on_change
+            )
+            _build_number_input(
+                document,
+                f"payload.nodes.{index}.time_window.earliest",
+                "earliest",
+                on_change,
+            )
+            _build_number_input(
+                document,
+                f"payload.nodes.{index}.time_window.latest",
+                "latest",
+                on_change,
+            )
+            _build_number_input(
+                document,
+                f"payload.nodes.{index}.service_time",
+                "service_time",
+                on_change,
+            )
+            kind_path = f"payload.nodes.{index}.node_kind"
+            kind_select = ui.select(
+                options=_NODE_KINDS,
+                label="node_kind",
+                value=get_field(document, kind_path),
             )
 
-            def number_handler(event: Any, _path: str = path) -> None:
+            def kind_handler(event: Any, _path: str = kind_path) -> None:
                 set_field(document, _path, event.value)
                 on_change()
 
-            element.on_value_change(number_handler)
-        kind_select = ui.select(
-            options=_NODE_KINDS,
-            value=get_field(document, f"payload.nodes.{index}.node_kind"),
-        )
+            kind_select.on_value_change(kind_handler)
+            kind_select.props("dense outlined")
+            _describe_path(kind_select, kind_path)
+            _build_number_input(
+                document,
+                f"payload.nodes.{index}.deferral_penalty",
+                "deferral_penalty",
+                on_change,
+            )
+            mandatory_path = f"payload.nodes.{index}.is_mandatory"
+            mandatory = ui.checkbox(
+                "is_mandatory",
+                value=get_field(document, mandatory_path),
+            )
 
-        def kind_handler(event: Any, index: int = index) -> None:
-            set_field(document, f"payload.nodes.{index}.node_kind", event.value)
-            on_change()
+            def mandatory_handler(event: Any, _path: str = mandatory_path) -> None:
+                set_field(document, _path, event.value)
+                on_change()
 
-        kind_select.on_value_change(kind_handler)
-        mandatory = ui.checkbox(
-            value=get_field(document, f"payload.nodes.{index}.is_mandatory")
-        )
-
-        def mandatory_handler(event: Any, index: int = index) -> None:
-            set_field(document, f"payload.nodes.{index}.is_mandatory", event.value)
-            on_change()
-
-        mandatory.on_value_change(mandatory_handler)
-
-
-def _bind_vehicle_rows(document: dict[str, Any], on_change: Callable[[], None]) -> None:
-    """Bind the repeatable vehicle row cards."""
-    for index in range(len(document["payload"]["vehicles"])):
-        _build_vehicle_row(document, index, on_change)
-    ui.button("Add vehicle", on_click=lambda: _add_vehicle(document, on_change))
+            mandatory.on_value_change(mandatory_handler)
+            mandatory.props("dense")
+            _describe_path(mandatory, mandatory_path)
 
 
-def _add_vehicle(document: dict[str, Any], on_change: Callable[[], None]) -> None:
+def _add_vehicle(
+    document: dict[str, Any],
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
+) -> None:
+    """Append a blank vehicle record and refresh the panel."""
     record = {
         "id": None,
         "capacity": None,
@@ -231,243 +561,282 @@ def _add_vehicle(document: dict[str, Any], on_change: Callable[[], None]) -> Non
     }
     add_record(document, "payload.vehicles", record)
     on_change()
+    rebuild()
+
+
+def _remove_vehicle(
+    document: dict[str, Any],
+    index: int,
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
+) -> None:
+    """Remove a vehicle record and refresh the panel."""
+    remove_record(document, "payload.vehicles", index)
+    on_change()
+    rebuild()
 
 
 def _build_vehicle_row(
-    document: dict[str, Any], index: int, on_change: Callable[[], None]
+    document: dict[str, Any],
+    index: int,
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
 ) -> None:
-    with ui.card():
-        ui.label(f"Vehicle {index}")
-        id_input = ui.input(
-            "id", value=_int_value(get_field(document, f"payload.vehicles.{index}.id"))
-        )
-
-        def id_handler(event: Any, index: int = index) -> None:
-            try:
-                value: int | None = int(event.value) if event.value.strip() else None
-            except ValueError:
-                value = None
-            set_field(document, f"payload.vehicles.{index}.id", value)
-            on_change()
-
-        id_input.on_value_change(id_handler)
-        for path in (
-            f"payload.vehicles.{index}.capacity",
-            f"payload.vehicles.{index}.max_route_duration",
-            f"payload.vehicles.{index}.resource_min",
-            f"payload.vehicles.{index}.resource_max",
-            f"payload.vehicles.{index}.time_cost_rate",
-            f"payload.vehicles.{index}.time_proportional_resource_rate",
+    """Build one compact vehicle record card."""
+    base = f"payload.vehicles.{index}"
+    with ui.card().classes(_CARD_CLASSES):
+        with ui.row(wrap=False).classes(
+            "w-full items-center justify-between gap-1"
         ):
-            element = ui.number(
-                label=path.split(".")[-1],
-                value=get_field(document, path),
+            ui.label(f"Vehicle {index}").classes(
+                "text-xs font-semibold text-slate-700"
             )
-
-            def number_handler(event: Any, _path: str = path) -> None:
-                set_field(document, _path, event.value)
-                on_change()
-
-            element.on_value_change(number_handler)
-        depot_input = ui.input(
-            "depot_id",
-            value=_int_value(get_field(document, f"payload.vehicles.{index}.depot_id")),
-        )
-
-        def depot_handler(event: Any, index: int = index) -> None:
-            try:
-                value: int | None = int(event.value) if event.value.strip() else None
-            except ValueError:
-                value = None
-            set_field(document, f"payload.vehicles.{index}.depot_id", value)
-            on_change()
-
-        depot_input.on_value_change(depot_handler)
-
-
-def _bind_locked_arc_rows(
-    document: dict[str, Any], on_change: Callable[[], None]
-) -> None:
-    """Bind the repeatable locked arc rows."""
-    node_ids = [
-        get_field(document, f"payload.nodes.{index}.id")
-        for index in range(len(document["payload"]["nodes"]))
-    ]
-    for index in range(len(document["payload"]["locked_arcs"])):
-        _build_locked_arc_row(document, index, node_ids, on_change)
-    ui.button(
-        "Add locked arc",
-        on_click=lambda: _add_locked_arc(document, on_change),
-    )
+            _destructive_button(
+                "Remove",
+                lambda: _open_confirmation(
+                    "Remove vehicle?",
+                    f"Remove vehicle {index} from the payload?",
+                    "Remove",
+                    lambda: _remove_vehicle(document, index, on_change, rebuild),
+                ),
+            )
+        with ui.element("div").classes(_GRID_CLASSES):
+            _build_int_input(document, f"{base}.id", "id", on_change)
+            _build_int_input(document, f"{base}.depot_id", "depot_id", on_change)
+            for field in (
+                "capacity",
+                "max_route_duration",
+                "resource_min",
+                "resource_max",
+                "time_cost_rate",
+                "time_proportional_resource_rate",
+            ):
+                _build_number_input(document, f"{base}.{field}", field, on_change)
 
 
 def _add_locked_arc(
-    document: dict[str, Any], on_change: Callable[[], None]
+    document: dict[str, Any],
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
 ) -> None:
-    """Append a blank locked arc record."""
+    """Append a blank locked arc record and refresh the panel."""
     record = {"from_node_id": None, "to_node_id": None}
     add_record(document, "payload.locked_arcs", record)
     on_change()
+    rebuild()
+
+
+def _remove_locked_arc(
+    document: dict[str, Any],
+    index: int,
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
+) -> None:
+    """Remove a locked arc record and refresh the panel."""
+    remove_record(document, "payload.locked_arcs", index)
+    on_change()
+    rebuild()
 
 
 def _build_locked_arc_row(
     document: dict[str, Any],
     index: int,
-    node_ids: list,
+    node_ids: list[Any],
     on_change: Callable[[], None],
+    rebuild: Callable[[], None],
 ) -> None:
-    with ui.card():
-        ui.label(f"Locked arc {index}")
-        from_node = ui.select(
-            options=node_ids,
-            value=get_field(document, f"payload.locked_arcs.{index}.from_node_id"),
-        )
+    """Build one compact locked arc record card."""
+    base = f"payload.locked_arcs.{index}"
+    with ui.card().classes(_CARD_CLASSES):
+        with ui.row(wrap=False).classes(
+            "w-full items-center justify-between gap-1"
+        ):
+            ui.label(f"Locked arc {index}").classes(
+                "text-xs font-semibold text-slate-700"
+            )
+            _destructive_button(
+                "Remove",
+                lambda: _open_confirmation(
+                    "Remove locked arc?",
+                    f"Remove locked arc {index} from the payload?",
+                    "Remove",
+                    lambda: _remove_locked_arc(
+                        document, index, on_change, rebuild
+                    ),
+                ),
+            )
+        with ui.element("div").classes(_GRID_CLASSES):
+            for field, label in (
+                ("from_node_id", "from_node_id"),
+                ("to_node_id", "to_node_id"),
+            ):
+                path = f"{base}.{field}"
+                select = ui.select(
+                    options=node_ids,
+                    label=label,
+                    value=get_field(document, path),
+                )
 
-        def from_handler(event: Any, index: int = index) -> None:
-            set_field(document, f"payload.locked_arcs.{index}.from_node_id", event.value)
-            on_change()
+                def select_handler(
+                    event: Any, _path: str = path
+                ) -> None:
+                    set_field(document, _path, event.value)
+                    on_change()
 
-        def to_handler(event: Any, index: int = index) -> None:
-            set_field(document, f"payload.locked_arcs.{index}.to_node_id", event.value)
-            on_change()
-
-        to_node = ui.select(
-            options=node_ids,
-            value=get_field(document, f"payload.locked_arcs.{index}.to_node_id"),
-        )
-        from_node.on_value_change(from_handler)
-        to_node.on_value_change(to_handler)
-
-
-def _bind_prior_assignment_rows(
-    document: dict[str, Any], on_change: Callable[[], None]
-) -> None:
-    """Bind the repeatable prior assignment rows."""
-    node_ids = [
-        get_field(document, f"payload.nodes.{index}.id")
-        for index in range(len(document["payload"]["nodes"]))
-    ]
-    vehicle_ids = [
-        get_field(document, f"payload.vehicles.{index}.id")
-        for index in range(len(document["payload"]["vehicles"]))
-    ]
-    for index in range(len(document["payload"]["prior_assignments"])):
-        _build_prior_assignment_row(document, index, node_ids, vehicle_ids, on_change)
-    ui.button(
-        "Add prior assignment",
-        on_click=lambda: _add_prior_assignment(document, on_change),
-    )
+                select.on_value_change(select_handler)
+                select.props("dense outlined")
+                _describe_path(select, path)
 
 
 def _add_prior_assignment(
-    document: dict[str, Any], on_change: Callable[[], None]
+    document: dict[str, Any],
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
 ) -> None:
-    """Append a blank prior assignment record."""
+    """Append a blank prior assignment record and refresh the panel."""
     record = {"stop_id": None, "vehicle_id": None}
     add_record(document, "payload.prior_assignments", record)
     on_change()
+    rebuild()
+
+
+def _remove_prior_assignment(
+    document: dict[str, Any],
+    index: int,
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
+) -> None:
+    """Remove a prior assignment record and refresh the panel."""
+    remove_record(document, "payload.prior_assignments", index)
+    on_change()
+    rebuild()
 
 
 def _build_prior_assignment_row(
     document: dict[str, Any],
     index: int,
-    node_ids: list,
-    vehicle_ids: list,
+    node_ids: list[Any],
+    vehicle_ids: list[Any],
     on_change: Callable[[], None],
+    rebuild: Callable[[], None],
 ) -> None:
-    with ui.card():
-        ui.label(f"Prior assignment {index}")
-        stop = ui.select(
-            options=node_ids,
-            value=get_field(document, f"payload.prior_assignments.{index}.stop_id"),
-        )
-        vehicle = ui.select(
-            options=vehicle_ids,
-            value=get_field(
-                document, f"payload.prior_assignments.{index}.vehicle_id"
-            ),
-        )
-
-        def stop_handler(event: Any, index: int = index) -> None:
-            set_field(
-                document, f"payload.prior_assignments.{index}.stop_id", event.value
+    """Build one compact prior assignment record card."""
+    base = f"payload.prior_assignments.{index}"
+    with ui.card().classes(_CARD_CLASSES):
+        with ui.row(wrap=False).classes(
+            "w-full items-center justify-between gap-1"
+        ):
+            ui.label(f"Prior assignment {index}").classes(
+                "text-xs font-semibold text-slate-700"
             )
-            on_change()
-
-        def vehicle_handler(event: Any, index: int = index) -> None:
-            set_field(
-                document,
-                f"payload.prior_assignments.{index}.vehicle_id",
-                event.value,
+            _destructive_button(
+                "Remove",
+                lambda: _open_confirmation(
+                    "Remove prior assignment?",
+                    f"Remove prior assignment {index} from the payload?",
+                    "Remove",
+                    lambda: _remove_prior_assignment(
+                        document, index, on_change, rebuild
+                    ),
+                ),
             )
-            on_change()
+        with ui.element("div").classes(_GRID_CLASSES):
+            for field, label, options in (
+                ("stop_id", "stop_id", node_ids),
+                ("vehicle_id", "vehicle_id", vehicle_ids),
+            ):
+                path = f"{base}.{field}"
+                select = ui.select(
+                    options=options,
+                    label=label,
+                    value=get_field(document, path),
+                )
 
-        stop.on_value_change(stop_handler)
-        vehicle.on_value_change(vehicle_handler)
+                def select_handler(
+                    event: Any, _path: str = path
+                ) -> None:
+                    set_field(document, _path, event.value)
+                    on_change()
+
+                select.on_value_change(select_handler)
+                select.props("dense outlined")
+                _describe_path(select, path)
 
 
-def _bind_solver_params(
-    document: dict[str, Any], on_change: Callable[[], None]
+def _add_algorithm_param(
+    document: dict[str, Any],
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
 ) -> None:
-    """Bind the solver algorithm parameter rows."""
-    for index in range(len(document["payload"]["solver_config"]["algorithm_params"])):
-        _build_algorithm_param_row(document, index, on_change)
-    ui.button(
-        "Add parameter",
-        on_click=lambda: _add_algorithm_param(document, on_change),
-    )
-
-
-def _add_algorithm_param(document: dict[str, Any], on_change: Callable[[], None]) -> None:
+    """Append a blank solver algorithm parameter and refresh the panel."""
     record = {"name": None, "value": None}
     add_record(document, "payload.solver_config.algorithm_params", record)
     on_change()
+    rebuild()
+
+
+def _remove_algorithm_param(
+    document: dict[str, Any],
+    index: int,
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
+) -> None:
+    """Remove a solver algorithm parameter and refresh the panel."""
+    remove_record(document, "payload.solver_config.algorithm_params", index)
+    on_change()
+    rebuild()
 
 
 def _build_algorithm_param_row(
-    document: dict[str, Any], index: int, on_change: Callable[[], None]
+    document: dict[str, Any],
+    index: int,
+    on_change: Callable[[], None],
+    rebuild: Callable[[], None],
 ) -> None:
-    with ui.card():
-        ui.label(f"Parameter {index}")
-        name_input = ui.input(
-            "name",
-            value=_text_value(
-                get_field(document, f"payload.solver_config.algorithm_params.{index}.name")
-            ),
-        )
-
-        def name_handler(event: Any, index: int = index) -> None:
-            set_field(
-                document,
-                f"payload.solver_config.algorithm_params.{index}.name",
-                event.value,
+    """Build one compact solver parameter record card."""
+    base = f"payload.solver_config.algorithm_params.{index}"
+    with ui.card().classes(_CARD_CLASSES):
+        with ui.row(wrap=False).classes(
+            "w-full items-center justify-between gap-1"
+        ):
+            ui.label(f"Parameter {index}").classes(
+                "text-xs font-semibold text-slate-700"
             )
-            on_change()
-
-        name_input.on_value_change(name_handler)
-        value_input = ui.input(
-            "value",
-            value=_text_value(
-                get_field(
-                    document,
-                    f"payload.solver_config.algorithm_params.{index}.value",
-                )
-            ),
-        )
-
-        def value_handler(event: Any, index: int = index) -> None:
-            try:
-                value = parse_parameter_value_text(event.value)
-            except ValueError:
-                value = None
-            set_field(
-                document,
-                f"payload.solver_config.algorithm_params.{index}.value",
-                value,
+            _destructive_button(
+                "Remove",
+                lambda: _open_confirmation(
+                    "Remove parameter?",
+                    f"Remove solver parameter {index}?",
+                    "Remove",
+                    lambda: _remove_algorithm_param(
+                        document, index, on_change, rebuild
+                    ),
+                ),
             )
-            on_change()
+        with ui.element("div").classes(_GRID_CLASSES):
+            _build_text_input(document, f"{base}.name", "name", on_change)
+            value_path = f"{base}.value"
+            value_input = ui.input(
+                label="value",
+                value=_text_value(get_field(document, value_path)),
+            )
 
-        value_input.on_value_change(value_handler)
+            def value_handler(event: Any, _path: str = value_path) -> None:
+                try:
+                    value = parse_parameter_value_text(event.value)
+                except ValueError:
+                    value = None
+                set_field(document, _path, value)
+                on_change()
+
+            value_input.on_value_change(value_handler)
+            value_input.props("dense outlined")
+            _describe_path(value_input, value_path)
 
 
-__all__ = ["build_form"]
+__all__ = [
+    "build_events_panel",
+    "build_nodes_panel",
+    "build_scenario_panel",
+    "build_vehicles_panel",
+]
