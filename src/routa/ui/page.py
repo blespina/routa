@@ -52,11 +52,6 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 .routa-cockpit .nicegui-expansion-content { padding: 0; gap: 0; display: block; }
 .routa-sidebar { width: 380px; min-width: 380px; max-width: 380px; flex: 0 0 380px; }
 .routa-timer-host { display: none; }
-.routa-sidebar .q-tab-panels {
-  flex: 0 0 auto;
-  height: auto;
-  overflow: visible;
-}
 .routa-sidebar .q-tab-panel { overflow: visible; }
 .routa-sidebar .nicegui-codemirror { width: 100%; max-width: 100%; }
 .routa-header { height: 48px; flex-wrap: nowrap; display: flex; flex-direction: row; align-items: center; }
@@ -89,6 +84,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 }
 .routa-ws-badge { flex: 0 0 auto; }
 .routa-hero { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.routa-hero .routa-hero-caption { height: 14px; }
 .routa-hero .nicegui-echart { flex: 1; min-height: 0; width: 100%; height: 100%; }
 .routa-diagnostics-root { flex: 0 0 auto; }
 .routa-diagnostics-root .nicegui-expansion-content { padding: 0; gap: 0; display: block; }
@@ -202,7 +198,7 @@ def ui_page() -> None:
                 _build_sidebar(holder)
             with ui.element("main").classes(
                 "routa-main flex-1 min-w-0 h-full min-h-0 flex flex-col "
-                "overflow-hidden p-2 gap-2 bg-slate-50"
+                "overflow-hidden p-0 gap-0 bg-slate-50"
             ):
                 _build_kpi_strip(holder)
                 _build_hero(holder)
@@ -343,22 +339,22 @@ def _build_sidebar(holder: dict[str, Any]) -> None:
         value=scenario_tab,
         animated=False,
         keep_alive=True,
-    ).classes("w-full min-w-0 bg-slate-50"):
-        with ui.tab_panel(scenario_tab).classes("w-full min-w-0 p-2"):
+    ).classes("w-full min-w-0 min-h-0 flex-1 bg-slate-50"):
+        with ui.tab_panel(scenario_tab).classes("w-full min-w-0 min-h-0 p-2"):
             _build_scenario_sidebar(holder, document)
-        with ui.tab_panel(nodes_tab).classes("w-full min-w-0 p-2"):
+        with ui.tab_panel(nodes_tab).classes("w-full min-w-0 min-h-0 p-2"):
             holder["form_renderers"]["nodes"] = form_view.build_nodes_panel(
                 document,
                 on_change=lambda: _on_structure_change(holder),
             )
-        with ui.tab_panel(vehicles_tab).classes("w-full min-w-0 p-2"):
+        with ui.tab_panel(vehicles_tab).classes("w-full min-w-0 min-h-0 p-2"):
             holder["form_renderers"][
                 "vehicles"
             ] = form_view.build_vehicles_panel(
                 document,
                 on_change=lambda: _on_structure_change(holder),
             )
-        with ui.tab_panel(events_tab).classes("w-full min-w-0 p-2"):
+        with ui.tab_panel(events_tab).classes("w-full min-w-0 min-h-0 p-2"):
             holder["form_renderers"]["events"] = (
                 form_view.build_events_panel(
                     document,
@@ -498,10 +494,10 @@ def _build_hero(holder: dict[str, Any]) -> None:
     )
     with ui.card().classes(
         "routa-hero flex-1 min-h-0 w-full overflow-hidden flex flex-col "
-        "p-2 gap-1 border border-slate-300 bg-white shadow-none rounded-md"
+        "p-0 gap-0 border border-slate-300 bg-white shadow-none rounded-md"
     ):
         with ui.row(wrap=False).classes(
-            "w-full shrink-0 items-center gap-2"
+            "w-full shrink-0 items-center gap-2 routa-hero-caption"
         ):
             ui.label("Route / Network").classes(
                 "text-xs font-semibold uppercase tracking-wide text-slate-600"
@@ -520,7 +516,7 @@ def _build_control_bar(holder: dict[str, Any]) -> None:
     """Build the run/cancel control bar with the scrub slider."""
     with ui.row(wrap=False).classes(
         "routa-control-bar w-full shrink-0 items-center gap-2 "
-        "border-t border-slate-300 bg-white px-2 py-1"
+        "border-t border-slate-300 bg-white px-2 py-0"
     ):
         run_button = ui.button(
             "Run",
