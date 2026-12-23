@@ -1,11 +1,14 @@
 # NiceGUI HMI (`routa ui`)
 
-The UI track in `src/routa/ui/` provides a NiceGUI human-machine interface
-backed by the same strict scenario and transport contracts as the rest of
-the engine. The structured form is shown by default; the JSON editor is
-available through a mode toggle. Both modes share one scenario document, so
-form edits, JSON edits, load/download, and simulation starts all observe the
-same source of truth.
+The UI track in `src/routa/ui/` provides a fixed-viewport, three-zone
+NiceGUI cockpit backed by the same strict scenario and transport contracts
+as the rest of the engine. The structured form is shown by default; the JSON
+editor is available through a sub-tab in the Scenario sidebar. Both modes
+share one scenario document, so form edits, JSON edits, load/download, and
+simulation starts all observe the same source of truth. Status and
+diagnostic detail follow a progressive-disclosure layout: a single header,
+a compact KPI strip, a flex hero chart, a control bar, and a collapsed
+bottom diagnostics drawer.
 
 ## Running the UI
 
@@ -33,20 +36,65 @@ The UI requires NiceGUI 4.1+ (Python 3.11+). Without the `[ui]` extra the
 | `src/routa/ui/sample_scenario.py` | Default scenario document. |
 | `src/routa/ui/validation.py` | Strict validation pipeline with dotted paths and JSON line mapping. |
 | `src/routa/ui/form_state.py` | Headless document helpers (get/set field, add/remove record, epoch and parameter parsing). |
-| `src/routa/ui/form_view.py` | Structured Form widgets built from the scenario dict. |
+| `src/routa/ui/form_view.py` | Panel-scoped structured form builders (`build_scenario_panel`, `build_nodes_panel`, `build_vehicles_panel`, `build_events_panel`) with compact 2-column grids and per-card remove confirmations. |
 | `src/routa/ui/editor_view.py` | JSON `ui.codemirror` view with line tooltip highlights. |
 | `src/routa/ui/ws_client.py` | Stateless WebSocket client for `routa serve`. |
 | `src/routa/ui/chart_options.py` | Scenario-derived fixed (x, y) coordinate chart options. |
-| `src/routa/ui/page.py` | Mode toggle, shared state, validation pipeline, status bar, chart, cleanup. |
+| `src/routa/ui/page.py` | Fixed-viewport 3-zone cockpit layout, scoped CSS, header/KPI/hero/control bar, collapsed diagnostics drawer, shared document state, validation wiring, and single periodic refresh timer. |
 
 Headless logic is kept separate from NiceGUI widgets so core tests stay fast
 and the CLI works even if the `[ui]` extra is not installed.
 
+## 3-Zone Cockpit Layout
+
+The page is a fixed `100dvh` viewport with `overflow: hidden`; only the
+sidebar (`aside.routa-sidebar`, 380px wide) and an expanded diagnostics
+panel scroll internally. A small scoped stylesheet injected with
+`ui.add_head_html` tightens NiceGUI card, tab-panel, and expansion defaults,
+supplies fixed-width and 4-column-grid CSS fallbacks, and gives the hero
+`ui.echart` `flex: 1; min-height: 0` so the canvas tracks the viewport.
+Tailwind `h-screen` and `overflow-hidden` on the root reinforce the same
+containment.
+
+| Zone | Contents |
+| --- | --- |
+| Header (`h-12`) | `ROUTA` wordmark; WebSocket status badge pairing icon + text + semantic color; monospace `schema_version: 1`; monospace `run_id`; outlined secondary `Load JSON` and `Export` buttons. |
+| Sidebar (380px) | Sticky `dense` tabs `Scenario`, `Nodes`, `Vehicles`, `Events` above `ui.tab_panels(animated=False, keep_alive=True)`. Scenario nests `Structured Form` / `JSON` sub-tabs, the shared validation badge/issue list, `Validate`, `Format JSON`, `Server URL` input, and `Connect`. Nodes, Vehicles, and Events carry compact 2-column field-card grids with per-card `Remove` confirmation dialogs and bottom `Add ...` buttons. |
+| Main workspace | 4-card KPI strip (`Status`, `Objective`, `Violations`, `Step`), a flex hero card (`Route / Network` caption, `plan_id`, and the ECharts canvas with no `aspect-square`), and the bottom control bar. The KPI `Objective` value is a `—` placeholder because `StepResultDTO` defines no objective field; `Step` shows `t = <n>` from the selected step index. |
+| Control bar | Solid primary `Run` (enabled only when the document validates), outlined destructive `Cancel` (disabled while idle; opens a confirmation dialog while a run is active), a dense scrub slider over cached `snapshot.step_results`, and the monospace `t = <n>` readout. Scrub changes select an already-cached plan and never request new server frames. |
+| Diagnostics drawer | Collapsed-by-default `ui.expansion("Diagnostics", value=False)` at the bottom of the viewport. Its internal `audit.json`, `StepResultDTO`, and `Stream Log` tabs show pretty-printed contract JSON and a bounded stream log capped at 200 lines. |
+
+### Button Hierarchy
+
+- **Primary:** solid `bg-slate-900 text-white` — `Run` only.
+- **Secondary:** outlined `props("outline flat")` with slate border/text —
+  header `Load JSON` / `Export`, sidebar `Validate` / `Format JSON` /
+  `Connect`, all `Add ...` actions, and dialog `Keep running`.
+- **Destructive:** outlined red border/text with a `delete` or `stop` icon —
+  per-card `Remove`, `Cancel`, and dialog `Cancel run`. Destructive actions
+  that mutate or cancel state require a `ui.dialog` confirmation.
+
+### ISA-101, ISO 9241-110, and WCAG Notes
+
+- **Grayscale-first:** slate-50 canvas/sidebar, white cards, slate-300
+  borders, and slate-600/slate-800 text carry the layout; saturated color is
+  reserved for status and deviations.
+- **Never color alone:** connection, status, validation, and violation
+  badges always combine icon + text + semantic color (emerald for ok, amber
+  for warnings/cancelled/infeasible, red for errors/disconnected).
+- **No decorative tab motion:** sidebar, Scenario sub-tab, and diagnostics
+  tab panels pass `animated=False`; scoped CSS also disables panel
+  transitions.
+- **Progressive disclosure (4 levels):** L1 overview header + KPI strip;
+  L2 sidebar tab navigation; L3 compact field cards; L4 collapsed
+  diagnostics drawer.
+
 ## Form / JSON Workflow
 
 - One plain Python `dict` (`UiState.document`) is the single source of truth.
-- The **Structured Form** tab is the default mode.
-- The **JSON** tab shows the document serialized with
+- The **Structured Form** sub-tab in the Scenario sidebar is the default
+  view.
+- The **JSON** sub-tab shows the document serialized with
   `json.dumps(..., indent=2)` in `ui.codemirror`.
 - Form edits update the document through the `form_state` helpers; the JSON
   editor text is re-serialized from the document after load, format, and form
@@ -54,32 +102,38 @@ and the CLI works even if the `[ui]` extra is not installed.
 - Editing the JSON replaces the document when the text parses to a JSON
   object. On invalid JSON, the editor text is never clobbered; the issue
   panel and editor line tooltips are shown instead.
-- The toolbar offers Load (`ui.upload`), Download (`ui.download`), and
-  Format JSON; all operate on the shared document in either mode.
+- The header offers `Load JSON` (`ui.upload`), `Export` (`ui.download` to
+  `scenario.json`), and the sidebar offers `Format JSON`; all operate on the
+  shared document in either mode.
 
 ### Structured Form Sections
 
+The form is partitioned across the four sidebar tabs with compact 2-column
+grids; short field labels keep their full contract paths in title tooltips.
+Numeric fields never silently coerce strings: empty numeric fields become
+`None` so strict validation flags them.
+
 - Scenario: `run_id` (editable), `epochs` (comma-separated text parsed via
-  `parse_epochs_text`), read-only `scenario_version: "1"`; `events` and
-  `events_file` are reserved placeholders.
+  `parse_epochs_text`), read-only `scenario_version: "1"`, and `events` /
+  `events_file` reserved placeholders.
 - Payload: `simulation_id`, `time_horizon`, `reassignment_weight`, read-only
   `contract_version: "1"`.
-- Nodes: repeatable row cards with `id`, `x`, `y`, `demand`,
-  `time_window.earliest`, `time_window.latest`, `service_time`, `node_kind`
-  (`ui.select(NodeKind)`), `deferral_penalty`, `is_mandatory`; Add / Remove
-  row.
-- Vehicles: repeatable rows with `id`, `capacity`, `depot_id`,
-  `max_route_duration`, `resource_min`, `resource_max`, `time_cost_rate`,
-  `time_proportional_resource_rate`.
-- Locked arcs: repeatable `(from_node_id, to_node_id)` rows with `ui.select`
-  choices from the current node IDs.
-- Prior assignments: repeatable `(stop_id, vehicle_id)` rows.
 - Solver config: `max_iterations`, `time_limit`, `random_seed`,
-  `mip_rel_gap`, and repeatable `(name, value)` where the value is a
-  JSON-typed expression parsed by `parse_parameter_value_text`.
-
-Numeric form fields never silently coerce strings: empty numeric fields
-become `None` so strict validation flags them.
+  `mip_rel_gap`, and repeatable `(name, value)` algorithm parameters where
+  the value is a JSON-typed expression parsed by
+  `parse_parameter_value_text`.
+- Nodes tab: repeatable compact cards with `id`, `x`, `y`, `demand`,
+  `time_window.earliest`, `time_window.latest`, `service_time`, `node_kind`
+  (`ui.select(NodeKind)`), `deferral_penalty`, `is_mandatory`; each card has
+  a confirmed `Remove` and the tab ends with `Add node`.
+- Vehicles tab: repeatable cards with `id`, `capacity`, `depot_id`,
+  `max_route_duration`, `resource_min`, `resource_max`, `time_cost_rate`,
+  `time_proportional_resource_rate`; each card has a confirmed `Remove` and
+  the tab ends with `Add vehicle`.
+- Events tab: repeatable locked-arc `(from_node_id, to_node_id)` cards with
+  `ui.select` choices from current node IDs, repeatable prior-assignment
+  `(stop_id, vehicle_id)` cards, a note pointing connection status to the
+  header WS badge, and the `"Event injection not exposed"` placeholder.
 
 ## Validation Layers
 
@@ -104,9 +158,10 @@ Issues are reported with dotted paths (for example
 JSON line and column numbers. The result is a frozen
 `ScenarioValidationResult(valid, scenario, issues)`.
 
-One shared issue panel is shown in both modes. In JSON mode, issues are
+One shared issue panel is shown in both modes; in the Scenario sidebar it
+updates the validation status badge and issue list. In JSON mode, issues are
 mapped to JSON line tooltips; the affected editor lines are highlighted.
-The **Start** button is enabled only when the document is valid.
+The primary **Run** button is enabled only when the document is valid.
 
 ## WebSocket Client
 
@@ -124,11 +179,11 @@ Frame dispatch (one receiver task in the NiceGUI event loop):
 
 | Server `kind` | UI effect |
 | --- | --- |
-| `step_result` | Outcome badge (`valid_plan`, `infeasible`, `domain_rejected`, `internal_error`, `malformed_input`) and `error.message`/`code`. |
-| `schedule_plan` | Update the chart routes plus deferred highlights; show `plan_id`. |
-| `audit_record` | Parse `runtime.statistics`, `runtime.wall_clock_seconds`, and `reproducible.input_digest`. |
-| `validation_error` + `public_error` | Consecutive paired frames (same `correlation_id`) collapse into one entry showing the local `code` + `path` and the public `category`/`code`. |
-| `cancelled` | Mark cancelled and re-enable Start. |
+| `step_result` | Status KPI badge (`valid_plan` → `Valid plan`, `infeasible`, `domain_rejected`, `internal_error`, `malformed_input`) and `error.message`/`code`; step readout and selected `StepResultDTO` diagnostics. |
+| `schedule_plan` | Update cached hero-chart routes plus deferred highlights; show `plan_id`; scrub selection picks the matching cached plan. |
+| `audit_record` | Parse `runtime.statistics`, `runtime.wall_clock_seconds`, and `reproducible.input_digest`; show latest record under `audit.json`. |
+| `validation_error` + `public_error` | Consecutive paired frames (same `correlation_id`) collapse into one entry showing the local `code` + `path` and the public `category`/`code`; violation count feeds the KPI badge. |
+| `cancelled` | Mark cancelled, show the amber cancelled status, and re-enable `Run`. |
 
 Malformed or non-conforming inbound frames produce a safe connection error
 without crashing the receiver. On disconnect the WebSocket is closed, the
@@ -161,16 +216,32 @@ Cartesian frame derived once from the scenario nodes:
 
 ```mermaid
 flowchart LR
-    F[Structured Form default] -->|shared document dict| J[JSON ui.codemirror]
-    J -->|valid JSON sync| F
-    F --> V[validation.py<br/>Scenario + validate_payload_relations]
+    subgraph Cockpit["3-Zone Cockpit (fixed 100dvh, overflow hidden)"]
+        H["Header: ROUTA · WS badge · schema_version · run_id · Load JSON / Export"]
+        subgraph Sidebar["Sidebar 380px (internal scroll)"]
+            F["Scenario → Structured Form<br/>Nodes / Vehicles / Events tabs"]
+            J["Scenario → JSON<br/>ui.codemirror"]
+            F <-->|shared document dict| J
+        end
+        K["L1 KPI strip:<br/>Status · Objective · Violations · Step"]
+        E["L2/L3 Hero: ui.echart<br/>fixed x/y route network"]
+        C["Control bar: Run · Cancel · scrub slider · t = n"]
+        D["L4 Diagnostics drawer (collapsed)<br/>audit.json · StepResultDTO · Stream Log"]
+        H --> Sidebar
+        Sidebar --> K --> E --> C
+        C --> D
+    end
+    F --> V["validation.py<br/>Scenario + validate_payload_relations"]
     J --> V
-    V -->|valid Scenario| C[ws_client.py<br/>handshake → start_simulation / cancel]
-    V --> B[chart_options.py<br/>scenario-derived fixed x/y bounds]
-    C -->|step_result / schedule_plan / audit_record| S[State snapshot]
-    S --> T[ui.timer refresh]
-    B --> E[ui.echart]
+    V -->|valid Scenario| W["ws_client.py<br/>handshake → start_simulation / cancel"]
+    V --> B["chart_options.py<br/>scenario-derived fixed x/y bounds"]
+    W -->|step_result / schedule_plan / audit_record| S["ClientSnapshot cache"]
+    S --> T["ui.timer(0.2) refresh"]
+    B --> E
+    T --> K
     T --> E
+    T --> C
+    T --> D
 ```
 
 ## Limitations
