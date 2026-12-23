@@ -114,8 +114,7 @@ Numeric fields never silently coerce strings: empty numeric fields become
 `None` so strict validation flags them.
 
 - Scenario: `run_id` (editable), `epochs` (comma-separated text parsed via
-  `parse_epochs_text`), read-only `scenario_version: "1"`, and `events` /
-  `events_file` reserved placeholders.
+  `parse_epochs_text`), and read-only `scenario_version: "1"`.
 - Payload: `simulation_id`, `time_horizon`, `reassignment_weight`, read-only
   `contract_version: "1"`.
 - Solver config: `max_iterations`, `time_limit`, `random_seed`,
@@ -137,8 +136,10 @@ Numeric fields never silently coerce strings: empty numeric fields become
 
 ## Validation Layers
 
-The shared pipeline (`routa.ui.validation`) runs on form edits (debounced)
-and on explicit **Validate**:
+The shared pipeline (`routa.ui.validation`) runs on form edits (debounced
+by 200 ms) and on explicit **Validate**. Document replacements from the
+JSON editor, load, or format re-render the structured form panels from the
+new shared document.
 
 1. Structural validation: `json.loads` (JSON mode) or
    `Scenario.model_validate` / `parse_scenario` (form mode) with strict
@@ -179,8 +180,8 @@ Frame dispatch (one receiver task in the NiceGUI event loop):
 
 | Server `kind` | UI effect |
 | --- | --- |
-| `step_result` | Status KPI badge (`valid_plan` → `Valid plan`, `infeasible`, `domain_rejected`, `internal_error`, `malformed_input`) and `error.message`/`code`; step readout and selected `StepResultDTO` diagnostics. |
-| `schedule_plan` | Update cached hero-chart routes plus deferred highlights; show `plan_id`; scrub selection picks the matching cached plan. |
+| `step_result` | Status KPI badge (`valid_plan` → `Valid plan`, `infeasible`, `domain_rejected`, `internal_error`, `malformed_input`), step readout, and selected `StepResultDTO` diagnostics; the hero follows the plan attached to the selected step result (route series clear when a step has no plan). |
+| `schedule_plan` | Cache a plan for playback; the scrub slider selects an already-cached plan without requesting new frames. |
 | `audit_record` | Parse `runtime.statistics`, `runtime.wall_clock_seconds`, and `reproducible.input_digest`; show latest record under `audit.json`. |
 | `validation_error` + `public_error` | Consecutive paired frames (same `correlation_id`) collapse into one entry showing the local `code` + `path` and the public `category`/`code`; violation count feeds the KPI badge. |
 | `cancelled` | Mark cancelled, show the amber cancelled status, and re-enable `Run`. |
@@ -251,4 +252,7 @@ flowchart LR
   (`inject_event` is not sent).
 - There is no mid-solve preemption; cancellation is checked between epochs.
 - The structured form does not validate while typing; validation runs
-  debounced on edits and on explicit **Validate**.
+  debounced on edits (200 ms) and on explicit **Validate**.
+- In this UI iteration, **Run** is a UI-only primary control and does not
+  start a simulation; the scrub slider selects an already-cached plan from
+  the client snapshot without requesting new frames.
