@@ -1,6 +1,9 @@
-"""Smoke tests for the NiceGUI HMI page."""
+"""Tests for the NiceGUI HMI cockpit page."""
 
 from __future__ import annotations
+
+import asyncio
+from typing import Any, Iterable
 
 import pytest
 
@@ -8,34 +11,232 @@ pytest.importorskip("nicegui")
 
 from nicegui.elements.button import Button  # noqa: E402
 from nicegui.elements.codemirror.codemirror import CodeMirror  # noqa: E402
+from nicegui.elements.dialog import Dialog  # noqa: E402
 from nicegui.elements.echart.echart import EChart  # noqa: E402
-from nicegui.elements.input import Input  # noqa: E402
-from nicegui.elements.tabs import Tabs  # noqa: E402
+from nicegui.elements.expansion import Expansion  # noqa: E402
+from nicegui.elements.icon import Icon  # noqa: E402
+from nicegui.elements.slider import Slider  # noqa: E402
+from nicegui.elements.tabs import Tab  # noqa: E402
 
+from routa.ui import page as page_module  # noqa: E402
 from routa.ui.form_state import form_to_json  # noqa: E402
 from routa.ui.sample_scenario import DEFAULT_SCENARIO_DICT  # noqa: E402
+from routa.ui.ws_client import ClientSnapshot  # noqa: E402
 
 
-async def test_page_renders_form_editor_and_chart(user) -> None:
-    """The page renders the form, JSON editor, and chart."""
+def _descendants(user) -> list[Any]:
+    """Return every element below the page layout."""
+    return list(user.current_layout.descendants())
+
+
+def _has_class(element: Any, class_name: str) -> bool:
+    """Return whether an element carries the given CSS class."""
+    return class_name in element.classes
+
+
+def _buttons(user) -> list[Button]:
+    """Return all visible buttons on the page."""
+    return list(user.find(Button).elements)
+
+
+def _button(user, label: str) -> Button:
+    """Return the unique button with the given label."""
+    matches = [
+        button
+        for button in _buttons(user)
+        if button.props.get("label") == label
+    ]
+    assert len(matches) == 1, f"expected one button labelled {label!r}, got {len(matches)}"
+    return matches[0]
+
+
+def _click_button(user, label: str) -> None:
+    """Click the unique visible button with the given label."""
+    _button(user, label)
+    user.find(label).click()
+
+
+def _tab_names(elements: Iterable[Any]) -> list[str]:
+    """Return the names of tab elements in traversal order."""
+    return [
+        element.props.get("name")
+        for element in elements
+        if isinstance(element, Tab)
+    ]
+
+
+async def _wait_until(predicate, *, timeout: float = 1.0) -> None:
+    """Poll a predicate until it becomes true."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not predicate():
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError("condition was not met before timeout")
+        await asyncio.sleep(0.02)
+
+
+async def test_page_renders_cockpit_zones(user) -> None:
+    """The page renders the fixed-viewport 3-zone cockpit and diagnostics drawer."""
     await user.open("/")
-    assert len(user.find(Input).elements) >= 1
-    assert len(user.find(CodeMirror).elements) >= 1
-    assert len(user.find(EChart).elements) >= 1
-    assert len(user.find(Tabs).elements) >= 1
+    elements = _descendants(user)
+
+    root = next(
+        element
+        for element in elements
+        if _has_class(element, "routa-cockpit")
+    )
+    assert _has_class(root, "h-screen")
+    assert _has_class(root, "overflow-hidden")
+
+    header = next(
+        element
+        for element in elements
+        if _has_class(element, "routa-header")
+    )
+    assert _has_class(header, "h-12")
+
+    sidebar = next(
+        element
+        for element in elements
+        if _has_class(element, "routa-sidebar")
+    )
+    assert _has_class(sidebar, "w-[380px]")
+
+    kpi_cards = [
+        element
+        for element in elements
+        if _has_class(element, "routa-kpi-card")
+    ]
+    assert len(kpi_cards) == 4
+
+    assert len(user.find(EChart).elements) == 1
+
+    sidebar_tabs = _tab_names(sidebar.descendants())
+    assert sidebar_tabs[:4] == ["Scenario", "Nodes", "Vehicles", "Events"]
+
+    expansions = list(user.find(Expansion).elements)
+    assert len(expansions) == 1
+    assert expansions[0].value is False
+
+    assert _button(user, "Run")
+    assert _button(user, "Cancel")
+    assert len(user.find(Slider).elements) == 1
 
 
-async def test_page_json_editor_matches_document(user) -> None:
-    """The JSON editor shows the serialized shared document."""
+async def test_button_hierarchy(user) -> None:
+    """Primary, secondary, and destructive buttons use distinct styling."""
     await user.open("/")
-    editor = list(user.find(CodeMirror).elements)[0]
+
+    run = _button(user, "Run")
+    assert _has_class(run, "bg-slate-900")
+    assert _has_class(run, "text-white")
+    assert not run.disabled
+
+    for label in ("Load JSON", "Export", "Cancel"):
+        button = _button(user, label)
+        assert button.props.get("outline"), f"{label} must be outlined"
+
+    cancel = _button(user, "Cancel")
+    assert _has_class(cancel, "text-red-800")
+    assert cancel.disabled
+
+
+async def test_ws_badge_is_not_color_only(user) -> None:
+    """The WebSocket badge pairs an icon with text and color."""
+    await user.open("/")
+    badge = next(
+        element
+        for element in _descendants(user)
+        if _has_class(element, "routa-ws-badge")
+    )
+    badge_children = list(badge.descendants())
+    assert any(
+        isinstance(child, Icon) and child.props.get("name") == "cloud_off"
+        for child in badge_children
+    )
+    assert any(
+        getattr(child, "text", None) == "Disconnected"
+        for child in badge_children
+    )
+    assert _has_class(badge, "text-red-800")
+
+
+async def test_json_editor_matches_document(user) -> None:
+    """The JSON editor shows the serialized shared document in the Scenario tab."""
+    await user.open("/")
+    user.find(marker="view-tab-json").click()
+    editor = next(iter(user.find(CodeMirror).elements))
     assert editor.value == form_to_json(DEFAULT_SCENARIO_DICT)
 
 
-async def test_page_start_button_enabled_for_valid_document(user) -> None:
-    """The Start button is enabled while the default document is valid."""
+async def test_diagnostics_tabs(user) -> None:
+    """The collapsed diagnostics drawer holds the three detail tabs."""
     await user.open("/")
-    buttons = user.find(Button).elements
-    start = next(button for button in buttons if button.props.get("label") == "Start")
-    assert not start.disabled
+    expansion = next(iter(user.find(Expansion).elements))
+    assert _tab_names(expansion.descendants()) == [
+        "audit.json",
+        "StepResultDTO",
+        "Stream Log",
+    ]
 
+
+class _FakeWsClient:
+    """Fake WebSocket client with an active simulation snapshot."""
+
+    def __init__(self, url: str) -> None:
+        """Record the URL and seed an active run snapshot."""
+        self.url = url
+        self.snapshot = ClientSnapshot(active_simulation_id="sim-1")
+        self.cancel_calls = 0
+
+    async def connect(self) -> None:
+        """Pretend to complete the handshake."""
+        return None
+
+    async def cancel(self) -> None:
+        """Record the cancellation request."""
+        self.cancel_calls += 1
+        self.snapshot.active_simulation_id = None
+        self.snapshot.cancelled = True
+
+
+async def test_cancel_confirmation_guard(user, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cancel is disabled while idle and requires confirmation while active."""
+    await user.open("/")
+    created: list[_FakeWsClient] = []
+
+    def factory(url: str) -> _FakeWsClient:
+        client = _FakeWsClient(url)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(page_module, "WsClient", factory)
+    cancel = _button(user, "Cancel")
+    assert cancel.disabled
+
+    _click_button(user, "Connect")
+    await _wait_until(lambda: not cancel.disabled)
+
+    _click_button(user, "Cancel")
+    dialogs = list(user.find(Dialog).elements)
+    assert len(dialogs) == 1
+    assert dialogs[0].value is True
+    dialog_buttons = {
+        button.props.get("label"): button
+        for button in _buttons(user)
+        if button.props.get("label") in {"Keep running", "Cancel run"}
+    }
+    assert set(dialog_buttons) == {"Keep running", "Cancel run"}
+    assert created[0].cancel_calls == 0
+
+    _click_button(user, "Cancel run")
+    await _wait_until(lambda: created[0].cancel_calls == 1)
+
+
+async def test_no_aspect_square_chart(user) -> None:
+    """The hero ECharts element fills its flex area instead of forcing a square."""
+    await user.open("/")
+    chart = next(iter(user.find(EChart).elements))
+    assert "aspect-square" not in chart.classes
+    assert _has_class(chart, "w-full")
+    assert _has_class(chart, "h-full")
+    assert _has_class(chart, "min-h-0")
