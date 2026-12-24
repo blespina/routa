@@ -108,9 +108,9 @@ containment.
 - Editing the JSON replaces the document when the text parses to a JSON
   object. On invalid JSON, the editor text is never clobbered; the issue
   panel and editor line tooltips are shown instead.
-- The header offers `Load JSON` (`ui.upload`), `Export` (`ui.download` to
-  `scenario.json`), and the sidebar offers `Format JSON`; all operate on the
-  shared document in either mode.
+- The header offers `Load JSON` (`ui.upload`), `Export` (`ui.download` of raw
+  scenario JSON bytes to `scenario.json`), and the sidebar offers
+  `Format JSON`; all operate on the shared document in either mode.
 
 ### Structured Form Sections
 

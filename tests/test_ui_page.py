@@ -21,7 +21,9 @@ from nicegui.elements.input import Input  # noqa: E402
 from nicegui.elements.number import Number  # noqa: E402
 from nicegui.elements.slider import Slider  # noqa: E402
 from nicegui.elements.tabs import Tab  # noqa: E402
+from nicegui.elements.upload import Upload  # noqa: E402
 
+from routa.io.contracts import parse_scenario  # noqa: E402
 from routa.ui import page as page_module  # noqa: E402
 from routa.ui.form_state import form_to_json  # noqa: E402
 from routa.ui.sample_scenario import DEFAULT_SCENARIO_DICT  # noqa: E402
@@ -259,6 +261,131 @@ async def test_cancel_confirmation_guard(user, monkeypatch: pytest.MonkeyPatch) 
 
     _click_button(user, "Cancel run")
     await _wait_until(lambda: created[0].cancel_calls == 1)
+
+
+async def test_export_downloads_scenario_json(user) -> None:
+    """Export downloads the document as scenario.json content, not a page URL."""
+    await user.open("/")
+    _click_button(user, "Export")
+    response = await user.download.next()
+    assert response.status_code == 200
+    text = response.content.decode("utf-8")
+    assert json.loads(text) == DEFAULT_SCENARIO_DICT
+    assert b"<html" not in response.content.lower()
+    assert parse_scenario(text).run_id == DEFAULT_SCENARIO_DICT["run_id"]
+
+
+async def test_load_accepts_scenario_json(user) -> None:
+    """Load accepts a scenario.json file and replaces the shared document."""
+    await user.open("/")
+    document = json.loads(json.dumps(DEFAULT_SCENARIO_DICT))
+    document["run_id"] = "loaded-run"
+    document["events"] = []
+    document["events_file"] = "events.jsonl"
+
+    _click_button(user, "Load JSON")
+    upload = next(iter(user.find(Upload).elements))
+    data = json.dumps(document).encode("utf-8")
+    await upload.handle_uploads(
+        [Upload.SmallFileUpload("scenario.json", "application/json", data)]
+    )
+
+    await _wait_until(
+        lambda: _find_input(user, "run_id").value == "loaded-run"
+    )
+    user.find(marker="view-tab-json").click()
+    editor = next(iter(user.find(CodeMirror).elements))
+    assert json.loads(editor.value) == document
+
+
+async def test_export_then_load_round_trips_scenario_json(user) -> None:
+    """The exported scenario.json can be loaded back without changing it."""
+    await user.open("/")
+    _click_button(user, "Export")
+    default_response = await user.download.next()
+    assert json.loads(default_response.content) == DEFAULT_SCENARIO_DICT
+
+    document = json.loads(json.dumps(DEFAULT_SCENARIO_DICT))
+    document["run_id"] = "round-trip"
+    _click_button(user, "Load JSON")
+    upload = list(user.find(Upload).elements)[-1]
+    await upload.handle_uploads(
+        [
+            Upload.SmallFileUpload(
+                "scenario.json",
+                "application/json",
+                json.dumps(document).encode("utf-8"),
+            )
+        ]
+    )
+    await _wait_until(
+        lambda: _find_input(user, "run_id").value == "round-trip"
+    )
+
+    _click_button(user, "Export")
+    response = await user.download.next()
+    assert json.loads(response.content) == document
+
+    _click_button(user, "Load JSON")
+    upload = list(user.find(Upload).elements)[-1]
+    await upload.handle_uploads(
+        [
+            Upload.SmallFileUpload(
+                "scenario.json",
+                "application/json",
+                default_response.content,
+            )
+        ]
+    )
+    await _wait_until(
+        lambda: _find_input(user, "run_id").value
+        == DEFAULT_SCENARIO_DICT["run_id"]
+    )
+
+    _click_button(user, "Load JSON")
+    upload = list(user.find(Upload).elements)[-1]
+    await upload.handle_uploads(
+        [
+            Upload.SmallFileUpload(
+                "scenario.json", "application/json", response.content
+            )
+        ]
+    )
+    await _wait_until(lambda: _find_input(user, "run_id").value == "round-trip")
+    user.find(marker="view-tab-json").click()
+    editor = next(iter(user.find(CodeMirror).elements))
+    assert json.loads(editor.value) == document
+
+
+async def test_load_rejects_invalid_or_non_scenario_json(user) -> None:
+    """Invalid uploads leave the shared document unchanged and close the dialog."""
+    await user.open("/")
+    for payload in (
+        b"<html>not json</html>",
+        b"[]",
+        b'{"foo": 1}',
+        b"\xff\xfe",
+    ):
+        _click_button(user, "Load JSON")
+        open_dialogs = [
+            element
+            for element in user.find(Dialog).elements
+            if element.value
+        ]
+        assert len(open_dialogs) == 1
+        dialog = open_dialogs[0]
+        upload = next(
+            element
+            for element in dialog.descendants()
+            if isinstance(element, Upload)
+        )
+        await upload.handle_uploads(
+            [Upload.SmallFileUpload("scenario.json", "application/json", payload)]
+        )
+        await _wait_until(lambda: not dialog.value)
+    user.find(marker="view-tab-json").click()
+    editor = next(iter(user.find(CodeMirror).elements))
+    assert json.loads(editor.value) == DEFAULT_SCENARIO_DICT
 
 
 async def test_no_aspect_square_chart(user) -> None:

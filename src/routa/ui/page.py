@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 from typing import Any, Callable
 
@@ -922,24 +923,34 @@ def _load(holder: dict[str, Any]) -> None:
         ui.label("Load scenario JSON").classes(
             "text-sm font-semibold text-slate-800"
         )
-        upload = ui.upload().props("flat bordered").classes("w-full")
-
-        def handler(event: Any) -> None:
-            _read_upload(holder, event.file)
-            dialog.close()
-
-        upload.on_upload(handler)
+        ui.upload(
+            on_upload=lambda event: _on_upload(holder, event, dialog)
+        ).props("flat bordered").classes("w-full")
     dialog.open()
 
 
-def _read_upload(holder: dict[str, Any], file: Any) -> None:
-    """Parse an uploaded scenario JSON file into the document."""
-    text = file.read()
-    if isinstance(text, bytes):
-        text = text.decode("utf-8")
+async def _on_upload(
+    holder: dict[str, Any], event: Any, dialog: Any
+) -> None:
+    """Load an uploaded scenario file and close the dialog."""
     try:
-        parsed = json_to_form(text)
-    except ValueError:
+        await _read_upload(holder, event.file)
+    finally:
+        dialog.close()
+
+
+async def _read_upload(holder: dict[str, Any], file: Any) -> None:
+    """Parse an uploaded scenario JSON file into the document."""
+    try:
+        content = file.read()
+        if inspect.isawaitable(content):
+            content = await content
+        if isinstance(content, bytes):
+            content = content.decode("utf-8")
+        parsed = json_to_form(content)
+    except (OSError, ValueError):
+        return
+    if validate_scenario_dict(parsed).scenario is None:
         return
     holder["document"].clear()
     holder["document"].update(parsed)
@@ -950,7 +961,7 @@ def _read_upload(holder: dict[str, Any], file: Any) -> None:
 def _download(holder: dict[str, Any]) -> None:
     """Offer the current document as a downloadable JSON file."""
     ui.download(
-        form_to_json(holder["document"]),
+        form_to_json(holder["document"]).encode("utf-8"),
         filename="scenario.json",
         media_type="application/json",
     )
