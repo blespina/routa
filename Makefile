@@ -1,4 +1,4 @@
-.PHONY: help release-check test lint clean docs-build docs-serve pdf schema schema-check benchmark ui
+.PHONY: help verify test lint clean docs-build docs-serve pdf schema schema-check benchmark ui
 
 PYTHON     ?= python
 BENCH_ARGS ?= --suite smoke --quick --format both
@@ -10,7 +10,7 @@ SCHEMA_FILE := schemas/transport-v1.schema.json
 
 help:
 	@echo "Targets (mapped to pyproject.toml extras):"
-	@echo "  release-check       - Run lint, test, and schema-check (dev extra)"
+	@echo "  verify       - Run lint, test, and schema-check (dev extra)"
 	@echo "  test                - Run pytest suite (dev extra)"
 	@echo "  lint                - Run ruff on src/ and tests/ (dev extra)"
 	@echo "  schema              - Export JSON schema to $(SCHEMA_FILE)"
@@ -22,7 +22,7 @@ help:
 	@echo "  ui                  - Launch NiceGUI HMI via routa ui (ui extra)"
 	@echo "  clean               - Remove build/cache/LaTeX artifacts (keeps fixtures)"
 
-release-check: lint test schema-check
+verify: lint test schema-check
 
 test:
 	$(PYTHON) -m pytest
