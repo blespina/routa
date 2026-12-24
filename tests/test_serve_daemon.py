@@ -7,7 +7,19 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
+import pytest
+
 from routa.server import daemon
+
+
+@pytest.fixture(autouse=True)
+def _websockets_installed(monkeypatch) -> None:
+    """Default daemon tests to a complete websockets installation."""
+    monkeypatch.setattr(
+        daemon.importlib.util,
+        "find_spec",
+        lambda name: object(),
+    )
 
 
 class FakePopen:
@@ -101,6 +113,46 @@ def test_start_reports_spawn_failure(tmp_path, monkeypatch, capsys) -> None:
     assert exit_code == 1
     assert "error: cannot start server: spawn failed" in captured.err
     assert not state.exists()
+
+
+def test_start_reports_missing_websockets(tmp_path, monkeypatch, capsys) -> None:
+    """``daemon.start`` fails cleanly when the ``serve`` extra is missing."""
+
+    def fail_popen(*args: Any, **kwargs: Any) -> FakePopen:
+        raise AssertionError("Popen must not be called")
+
+    monkeypatch.setattr(daemon, "_websockets_available", lambda: False)
+    monkeypatch.setattr(daemon.subprocess, "Popen", fail_popen)
+    state = tmp_path / "routa-serve.pid"
+    exit_code = daemon.start(state_path=state)
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err == (
+        "error: websockets is required; install routa[serve]\n"
+    )
+    assert not state.exists()
+
+
+def test_websockets_available_requires_submodules(monkeypatch) -> None:
+    """Partial websockets installs are rejected before spawning."""
+
+    def fake_find_spec(name: str) -> object | None:
+        return object() if name == "websockets" else None
+
+    monkeypatch.setattr(daemon.importlib.util, "find_spec", fake_find_spec)
+    assert daemon._websockets_available() is False
+
+
+def test_websockets_available_handles_find_spec_errors(monkeypatch) -> None:
+    """Broken module specs are treated as a missing dependency."""
+
+    def fail_find_spec(name: str) -> object | None:
+        del name
+        raise ValueError("websockets.__spec__ is None")
+
+    monkeypatch.setattr(daemon.importlib.util, "find_spec", fail_find_spec)
+    assert daemon._websockets_available() is False
 
 
 def test_stop_stops_recorded_process(tmp_path, capsys) -> None:

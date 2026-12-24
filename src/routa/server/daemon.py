@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import signal
@@ -200,6 +201,28 @@ def terminate_process(pid: int, timeout: float = STOP_TIMEOUT_SECONDS) -> None:
         pass
 
 
+def _websockets_available() -> bool:
+    """Return whether the optional ``serve`` websockets API is importable.
+
+    Returns
+    -------
+    bool
+        True when the required ``websockets`` package and submodules resolve;
+        false when the package is missing, partial, or fails to resolve.
+    """
+    required = (
+        "websockets",
+        "websockets.asyncio.server",
+        "websockets.exceptions",
+    )
+    try:
+        return all(
+            importlib.util.find_spec(name) is not None for name in required
+        )
+    except (ImportError, ValueError, AttributeError):
+        return False
+
+
 def start(
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
@@ -223,7 +246,8 @@ def start(
     -------
     int
         Process exit code: ``0`` on success (including when a daemon is
-        already running), ``1`` when the child cannot be spawned.
+        already running), ``1`` when the optional ``serve`` dependency is
+        missing or the child cannot be spawned.
     """
     path = state_path_of(state_path)
     record = read_record(path)
@@ -233,6 +257,12 @@ def start(
             f"(pid {record['pid']}, port {record['port']})"
         )
         return 0
+    if not _websockets_available():
+        print(
+            "error: websockets is required; install routa[serve]",
+            file=sys.stderr,
+        )
+        return 1
     argv = child_argv(host=host, port=port, max_size=max_size)
     try:
         process = subprocess.Popen(argv, start_new_session=True)

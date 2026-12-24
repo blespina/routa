@@ -51,7 +51,9 @@ Startup of the daemon prints
 
 The foreground server itself prints nothing to stdout on successful
 startup. Startup failures print one concise line to stderr and exit
-nonzero. `KeyboardInterrupt` shuts down gracefully with exit code `0`.
+nonzero. `routa serve start` checks for the optional `websockets` API
+before spawning and exits `1` with an `install routa[serve]` error when
+it is missing. `KeyboardInterrupt` shuts down gracefully with exit code `0`.
 
 ## Session Envelope
 
