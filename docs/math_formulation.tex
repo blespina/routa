@@ -37,7 +37,8 @@ For epoch $\tau$ (suppressing $\tau$ where clear):
   x_{ijk} &\in \{0, 1\} && \forall k \in \mathcal{K},\; \forall (i,j) \in \mathcal{E}_{k}, && \text{1 if vehicle } k \text{ traverses } (i,j),\; 0 \text{ otherwise}, \\
   y_i &\in \{0, 1\} && \forall i \in \mathcal{N}_{\text{stop}}, && \text{1 if stop } i \text{ is deferred/unassigned,\; 0 if served}, \\
   t_{ik} &\in [e_i, l_i] && \forall k \in \mathcal{K},\; \forall i \in \mathcal{N}, && \text{service start time at node } i \text{ by vehicle } k, \\
-  r_{ik} &\in [r^{\min}_k, R_k] && \forall k \in \mathcal{K},\; \forall i \in \mathcal{N}, && \text{remaining resource level upon arrival at } i.
+  r_{ik} &\in [r^{\min}_k, R_k] && \forall k \in \mathcal{K},\; \forall i \in \mathcal{N}, && \text{remaining resource level upon arrival at } i, \\
+  f_{ijk} &\in [0, |\mathcal{N}_{\text{stop}}|] && \forall k \in \mathcal{K},\; \forall (i,j) \in \mathcal{E}_{k}, && \text{single-commodity flow for subtour elimination}.
 \end{align}
 Let $z_{ik} = \sum_{j \in \delta^+_k(i)} x_{ijk} \in \{0, 1\}$ denote the implied assignment of stop $i$ to vehicle $k$, where $\delta^+_k(i)$ and $\delta^-_k(i)$ are the outgoing and incoming edge sets of node $i$ eligible for vehicle $k$.
 
@@ -60,6 +61,9 @@ where $\tilde{c}_{ijk} = c^{\text{edge}}_{ij} + c^{\text{time}}_k\, t^{\text{tr}
   y_i &= 0 && \forall i \in \mathcal{N}_{\text{stop}} : \mu_i = 1, \label{eq:mandatory} \\
   \sum_{j \in \delta^+_k(o_k)} x_{o_k j k} &\le 1 && \forall k \in \mathcal{K}, \label{eq:origin} \\
   \sum_{i \in \delta^-_k(j)} x_{ijk} - \sum_{l \in \delta^+_k(j)} x_{jlk} &= 0 && \forall k \in \mathcal{K},\; \forall j \in \mathcal{N}_{\text{stop}}, \label{eq:flow} \\
+  f_{ijk} &\le |\mathcal{N}_{\text{stop}}|\, x_{ijk} && \forall k \in \mathcal{K},\; \forall (i,j) \in \mathcal{E}_k, \label{eq:flow_link} \\
+  \sum_{i \in \delta^-_k(j)} f_{ijk} - \sum_{l \in \delta^+_k(j)} f_{jlk} &= \sum_{i \in \delta^-_k(j)} x_{ijk} && \forall k \in \mathcal{K},\; \forall j \in \mathcal{N}_{\text{stop}}, \label{eq:flow_balance} \\
+  \sum_{j \in \delta^+_k(o_k)} f_{o_k j k} - \sum_{i \in \delta^-_k(o_k)} f_{i o_k k} &= \sum_{j \in \mathcal{N}_{\text{stop}}} \sum_{l \in \delta^+_k(j)} x_{jlk} && \forall k \in \mathcal{K}, \label{eq:depot_flow} \\
   t_{o_k k} &\ge \max\bigl(\alpha_k, e_{o_k}\bigr) && \forall k \in \mathcal{K}, \label{eq:avail} \\
   t_{ik} + s_i + t^{\text{tr}}_{ij} - M^t_{ijk}\bigl(1 - x_{ijk}\bigr) &\le t_{jk} && \forall k \in \mathcal{K},\; \forall (i,j) \in \mathcal{E}_k, \label{eq:tw_prop} \\
   \sum_{i \in \mathcal{N}_{\text{stop}}} d_i \sum_{j \in \delta^+_k(i)} x_{ijk} &\le Q_k && \forall k \in \mathcal{K}, \label{eq:cap} \\
@@ -84,7 +88,8 @@ When $x_{ijk} = 1$, both right-hand sides vanish, reducing \eqref{eq:tw_prop} to
 
 \noindent \textbf{Valid Inequalities for Branch-and-Cut:}
 \begin{itemize}[leftmargin=2em]
-  \item \emph{Infeasible-edge elimination:} Any edge $(i,j) \in \mathcal{E}_k$ with $\max(\alpha_k, e_i) + s_i + t^{\text{tr}}_{ij} > l_j$ or $R_k - \gamma_{ijk} < r^{\min}_k$ can be pre-filtered prior to model generation.
+  \item \emph{Infeasible-edge elimination:} Any edge $(i,j) \in \mathcal{E}_k$ with $\max(\alpha_k, e_i) + s_i + t^{\text{tr}}_{ij} > l_j$ or $R_k - \gamma_{ijk} < r^{\min}_k$ can be pre-filtered prior to model generation. Arcs incident to a depot other than vehicle $k$'s own depot $o_k$ are also excluded, preventing cross-depot routes and disconnected depot-crossing subtours.
+  \item \emph{Subtour elimination:} Constraints \eqref{eq:flow_link}--\eqref{eq:depot_flow} route one unit of flow to each served customer from the vehicle's own depot, eliminating detached customer cycles that time-window big-$M$ slack alone cannot exclude.
   \item \emph{Subset capacity / reachability cuts:} For any subset $S \subseteq \mathcal{N}_{\text{stop}}$ with $\sum_{i \in S} d_i > Q_k$, at most $|S| - 1$ edges of $S \times S$ can be selected by vehicle $k$: $\sum_{i \in S}\sum_{j \in S \setminus \{i\}} x_{ijk} \le |S| - 1$.
 \end{itemize}
 

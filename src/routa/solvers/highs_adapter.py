@@ -98,6 +98,45 @@ def _highs_info(opt: object) -> object:
         return None
 
 
+_HIGHS_STATUS_TERMINATION = {
+    "kOptimal": "optimal",
+    "kInfeasible": "infeasible",
+    "kUnbounded": "unbounded",
+    "kUnboundedOrInfeasible": "unbounded",
+    "kTimeLimit": "maxTimeLimit",
+    "kIterationLimit": "maxIterations",
+    "kSolutionLimit": "maxIterations",
+    "kInterrupt": "maxTimeLimit",
+    "kUnknown": "unknown",
+}
+
+
+def _highs_model_status_termination(opt: object) -> Optional[str]:
+    """Read a Pyomo-style termination condition from HiGHS model status.
+
+    Parameters
+    ----------
+    opt : object
+        Pyomo solver object, or ``None``.
+
+    Returns
+    -------
+    str | None
+        Mapped termination condition, or ``None`` when unavailable.
+    """
+    solver_model = getattr(opt, "_solver_model", None)
+    if solver_model is None:
+        return None
+    try:
+        status = solver_model.getModelStatus()
+    except Exception:
+        return None
+    name = getattr(status, "name", None)
+    if not isinstance(name, str):
+        name = str(status).rsplit(".", 1)[-1]
+    return _HIGHS_STATUS_TERMINATION.get(name)
+
+
 def extract_highs_diagnostics(
     *,
     opt: object,
@@ -126,6 +165,8 @@ def extract_highs_diagnostics(
             termination_condition = str(results.solver.termination_condition)
         except Exception:
             termination_condition = None
+    if termination_condition is None:
+        termination_condition = _highs_model_status_termination(opt)
 
     mip_gap: Optional[float] = None
     mip_dual_bound: Optional[float] = None

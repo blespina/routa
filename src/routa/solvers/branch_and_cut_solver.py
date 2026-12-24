@@ -4,6 +4,7 @@ import time
 from typing import Dict, List, Optional
 
 import pyomo.environ as pyo
+from pyomo.contrib.solver.common.util import NoFeasibleSolutionError
 
 from routa.schemas.instance import NodeType, RoutingInstance
 from routa.schemas.solution import (
@@ -117,6 +118,15 @@ class BranchAndCutSolver(BaseSolver):
             return (veh.resource_min, veh.resource_max)
         model.r = pyo.Var(model.N, model.K, domain=pyo.Reals, bounds=r_bounds, doc="Remaining resource upon arrival")
 
+        # f[k, i, j]: single-commodity flow used to eliminate subtours
+        max_flow = float(max(0, len(customers)))
+        model.f = pyo.Var(
+            model.ArcSet,
+            domain=pyo.NonNegativeReals,
+            bounds=(0.0, max_flow),
+            doc="Single-commodity flow for subtour elimination",
+        )
+
         # 4. Define Objective Function
         # Z = sum P_i y_i + sum_k sum_{(i,j)} tilde{c}_ijk x_ijk + lambda_reassign sum_i sum_k (1 - bar{z}_ik) z_ik
         # where z_ik = sum_{j in delta^+_k(i)} x_{ijk}
@@ -213,6 +223,43 @@ class BranchAndCutSolver(BaseSolver):
         model.flow_set = pyo.Set(dimen=2, initialize=flow_set)
         model.flow_constraint = pyo.Constraint(model.flow_set, rule=flow_conservation_rule)
 
+        # (4b) Subtour elimination via single-commodity flow.
+        # Each served customer consumes one unit of flow; the vehicle depot
+        # supplies the total number of customers it serves. Any cycle detached
+        # from the depot cannot satisfy these balances and is infeasible.
+        def flow_link_rule(m, k, i, j):
+            return m.f[k, i, j] <= max_flow * m.x[k, i, j]
+        model.flow_link_constraint = pyo.Constraint(model.ArcSet, rule=flow_link_rule)
+
+        def customer_flow_balance_rule(m, k, j):
+            in_i = in_arcs_dict[k].get(j, [])
+            out_j = out_arcs_dict[k].get(j, [])
+            inflow = sum(m.f[k, i, j] for i in in_i)
+            outflow = sum(m.f[k, j, nxt_node] for nxt_node in out_j)
+            served = sum(m.x[k, i, j] for i in in_i)
+            return inflow - outflow == served
+        model.customer_flow_balance_constraint = pyo.Constraint(
+            model.flow_set, rule=customer_flow_balance_rule
+        )
+
+        def depot_flow_balance_rule(m, k):
+            veh = instance.vehicles[k]
+            o_k = veh.depot_id
+            out_j = out_arcs_dict[k].get(o_k, [])
+            in_i = in_arcs_dict[k].get(o_k, [])
+            served_customers = 0.0
+            for customer_id in customers:
+                if instance.nodes[customer_id].demand > veh.capacity:
+                    continue
+                for nxt_node in out_arcs_dict[k].get(customer_id, []):
+                    served_customers += m.x[k, customer_id, nxt_node]
+            inflow = sum(m.f[k, i, o_k] for i in in_i)
+            outflow = sum(m.f[k, o_k, j] for j in out_j)
+            return outflow - inflow == served_customers
+        model.depot_flow_balance_constraint = pyo.Constraint(
+            model.K, rule=depot_flow_balance_rule
+        )
+
         # (5) Availability & Time windows
         def avail_rule(m, k):
             veh = instance.vehicles[k]
@@ -286,6 +333,11 @@ class BranchAndCutSolver(BaseSolver):
         opt = pyo.SolverFactory('highs')
         opt.options['time_limit'] = config.time_limit
         opt.options['mip_rel_gap'] = getattr(config, 'mip_rel_gap', 1e-4)
+        try:
+            # Single-threaded HiGHS keeps time-limited incumbents reproducible.
+            opt.options['threads'] = 1
+        except Exception:
+            pass
         if warm_start_active:
             try:
                 if hasattr(opt.config, 'warmstart_discrete_vars'):
@@ -299,9 +351,8 @@ class BranchAndCutSolver(BaseSolver):
         highs_solve_start = time.perf_counter()
         try:
             results = opt.solve(model, tee=False)
-        except Exception:
+        except NoFeasibleSolutionError:
             highs_solve_s = time.perf_counter() - highs_solve_start
-            # Fallback or handle solver execution error
             metrics = SolutionMetrics(
                 is_feasible=False,
                 computation_time=time.time() - start_time,
@@ -321,7 +372,8 @@ class BranchAndCutSolver(BaseSolver):
                 validation_s=0.0,
                 warm_start_used=warm_start_active,
                 arc_count=arc_count,
-                opt=None,
+                extraction_invalid=False,
+                opt=opt,
                 results=None,
             )
             return solution
@@ -330,82 +382,9 @@ class BranchAndCutSolver(BaseSolver):
 
         # 6. Solution Extraction & Validation
         extraction_start = time.perf_counter()
-        routes: List[RouteAssignment] = []
-        total_distance = 0.0
-        total_travel_time = 0.0
-        total_wait_time = 0.0
-
-        for k in vehicles:
-            veh = instance.vehicles[k]
-            o_k = veh.depot_id
-            
-            # Trace path from o_k using active x variables
-            current_node = o_k
-            path = [current_node]
-            arrival_times = [pyo.value(model.t[current_node, k])]
-            departure_times = [pyo.value(model.t[current_node, k]) + instance.nodes[current_node].service_time]
-            
-            route_dist = 0.0
-
-            visited_in_route = set([o_k])
-            while True:
-                next_node = None
-                out_j = out_arcs_dict[k].get(current_node, [])
-                for j in out_j:
-                    if pyo.value(model.x[k, current_node, j]) > 0.5:
-                        if j not in visited_in_route or j == o_k:
-                            next_node = j
-                            break
-                if next_node is None:
-                    # Try finding any active arc from current_node
-                    for j in out_j:
-                        if pyo.value(model.x[k, current_node, j]) > 0.5:
-                            next_node = j
-                            break
-
-                if next_node is None or next_node == o_k:
-                    if next_node == o_k:
-                        path.append(o_k)
-                        arr = pyo.value(model.t[o_k, k])
-                        dep = arr
-                        arrival_times.append(arr)
-                        departure_times.append(dep)
-                        node_curr = instance.nodes[current_node]
-                        node_next = instance.nodes[o_k]
-                        d = calculate_travel_time(node_curr, node_next)
-                        route_dist += d
-                        total_travel_time += d
-                    break
-
-                visited_in_route.add(next_node)
-                node_curr = instance.nodes[current_node]
-                node_next = instance.nodes[next_node]
-                d = calculate_travel_time(node_curr, node_next)
-                route_dist += d
-                total_travel_time += d
-
-                arr = pyo.value(model.t[next_node, k])
-                wait = max(0.0, node_next.time_window[0] - arr)
-                total_wait_time += wait
-                start_serv = arr + wait
-                dep = start_serv + node_next.service_time
-
-                path.append(next_node)
-                arrival_times.append(arr)
-                departure_times.append(dep)
-
-                current_node = next_node
-
-            if len(path) > 2:  # More than just depot -> depot
-                total_distance += route_dist
-                routes.append(
-                    RouteAssignment(
-                        vehicle_id=k,
-                        route=path,
-                        arrival_times=arrival_times,
-                        departure_times=departure_times,
-                    )
-                )
+        routes, total_distance, total_travel_time, total_wait_time = (
+            _extract_routes(model, instance, vehicles, out_arcs_dict)
+        )
 
         computation_time = time.time() - start_time
         metrics = SolutionMetrics(
@@ -423,14 +402,23 @@ class BranchAndCutSolver(BaseSolver):
             solver_name="BranchAndCutSolver",
         )
 
-        is_feas = verify_solution_feasibility(instance, solution)
+        recomputed_objective = calculate_solution_objective(instance, solution)
+        extraction_valid = _validate_extraction(
+            model=model,
+            instance=instance,
+            routes=routes,
+            recomputed_objective=recomputed_objective,
+        )
+        is_feas = extraction_valid and verify_solution_feasibility(
+            instance, solution
+        )
         solution.metrics = SolutionMetrics(
             total_distance=total_distance,
             total_travel_time=total_travel_time,
             total_wait_time=total_wait_time,
             is_feasible=is_feas,
             computation_time=computation_time,
-            objective_value=calculate_solution_objective(instance, solution),
+            objective_value=recomputed_objective,
         )
         validation_s = time.perf_counter() - extraction_start
         solution.algorithm_stats = _build_algorithm_stats(
@@ -439,11 +427,182 @@ class BranchAndCutSolver(BaseSolver):
             validation_s=validation_s,
             warm_start_used=warm_start_active,
             arc_count=arc_count,
+            extraction_invalid=not extraction_valid,
             opt=opt,
             results=results,
         )
 
         return solution
+
+
+def _extract_routes(
+    model: pyo.ConcreteModel,
+    instance: RoutingInstance,
+    vehicles: List[int],
+    out_arcs_dict: Dict[int, Dict[int, List[int]]],
+) -> tuple[List[RouteAssignment], float, float, float]:
+    """Trace vehicle routes from active MILP arc variables.
+
+    Parameters
+    ----------
+    model : pyo.ConcreteModel
+        Solved Pyomo model with ``x`` and ``t`` variables.
+    instance : RoutingInstance
+        Routing instance being solved.
+    vehicles : List[int]
+        Vehicle identifiers to trace.
+    out_arcs_dict : Dict[int, Dict[int, List[int]]]
+        Outgoing arc lookup per vehicle and node.
+
+    Returns
+    -------
+    tuple[List[RouteAssignment], float, float, float]
+        Extracted routes plus total distance, travel time, and wait time.
+    """
+    routes: List[RouteAssignment] = []
+    total_distance = 0.0
+    total_travel_time = 0.0
+    total_wait_time = 0.0
+
+    for k in vehicles:
+        veh = instance.vehicles[k]
+        o_k = veh.depot_id
+
+        # Trace path from o_k using active x variables
+        current_node = o_k
+        path = [current_node]
+        arrival_times = [pyo.value(model.t[current_node, k])]
+        departure_times = [
+            pyo.value(model.t[current_node, k])
+            + instance.nodes[current_node].service_time
+        ]
+
+        route_dist = 0.0
+        visited_in_route = {o_k}
+        while True:
+            next_node = None
+            out_j = out_arcs_dict[k].get(current_node, [])
+            for j in out_j:
+                if pyo.value(model.x[k, current_node, j]) > 0.5:
+                    if j not in visited_in_route or j == o_k:
+                        next_node = j
+                        break
+            if next_node is None:
+                # Try finding any active arc from current_node
+                for j in out_j:
+                    if pyo.value(model.x[k, current_node, j]) > 0.5:
+                        next_node = j
+                        break
+
+            if next_node is None or next_node == o_k:
+                if next_node == o_k:
+                    path.append(o_k)
+                    arr = pyo.value(model.t[o_k, k])
+                    dep = arr
+                    arrival_times.append(arr)
+                    departure_times.append(dep)
+                    node_curr = instance.nodes[current_node]
+                    node_next = instance.nodes[o_k]
+                    d = calculate_travel_time(node_curr, node_next)
+                    route_dist += d
+                    total_travel_time += d
+                break
+
+            visited_in_route.add(next_node)
+            node_curr = instance.nodes[current_node]
+            node_next = instance.nodes[next_node]
+            d = calculate_travel_time(node_curr, node_next)
+            route_dist += d
+            total_travel_time += d
+
+            arr = pyo.value(model.t[next_node, k])
+            wait = max(0.0, node_next.time_window[0] - arr)
+            total_wait_time += wait
+            start_serv = arr + wait
+            dep = start_serv + node_next.service_time
+
+            path.append(next_node)
+            arrival_times.append(arr)
+            departure_times.append(dep)
+
+            current_node = next_node
+
+        if len(path) > 2:  # More than just depot -> depot
+            total_distance += route_dist
+            routes.append(
+                RouteAssignment(
+                    vehicle_id=k,
+                    route=path,
+                    arrival_times=arrival_times,
+                    departure_times=departure_times,
+                )
+            )
+
+    return routes, total_distance, total_travel_time, total_wait_time
+
+
+def _validate_extraction(
+    *,
+    model: pyo.ConcreteModel,
+    instance: RoutingInstance,
+    routes: List[RouteAssignment],
+    recomputed_objective: float,
+) -> bool:
+    """Check that extracted routes match the MILP incumbent without dropped arcs.
+
+    Parameters
+    ----------
+    model : pyo.ConcreteModel
+        Solved Pyomo model.
+    instance : RoutingInstance
+        Routing instance being solved.
+    routes : List[RouteAssignment]
+        Routes extracted from the solved model.
+    recomputed_objective : float
+        Objective recomputed from the extracted routes.
+
+    Returns
+    -------
+    bool
+        ``True`` when every active arc and non-deferred customer is covered and
+        the recomputed objective agrees with the MILP incumbent.
+    """
+    active_arcs = set()
+    for k, i, j in model.ArcSet:
+        x_value = pyo.value(model.x[k, i, j])
+        if x_value is not None and x_value > 0.5:
+            active_arcs.add((k, i, j))
+
+    used_arcs = set()
+    visited_customers: List[int] = []
+    for route_assignment in routes:
+        route = route_assignment.route
+        for position in range(len(route) - 1):
+            used_arcs.add(
+                (route_assignment.vehicle_id, route[position], route[position + 1])
+            )
+        for node_id in route[1:-1]:
+            node = instance.nodes.get(node_id)
+            if node is not None and node.node_type == NodeType.CUSTOMER:
+                visited_customers.append(node_id)
+    if len(visited_customers) != len(set(visited_customers)):
+        return False
+    if active_arcs != used_arcs:
+        return False
+
+    intended_served = set()
+    for customer_id in model.C:
+        y_value = pyo.value(model.y[customer_id])
+        if y_value is not None and y_value <= 0.5:
+            intended_served.add(customer_id)
+    if not intended_served.issubset(set(visited_customers)):
+        return False
+
+    incumbent_value = pyo.value(model.obj)
+    if incumbent_value is None:
+        return False
+    tolerance = 1e-5 * max(1.0, abs(float(incumbent_value)))
+    return abs(float(incumbent_value) - recomputed_objective) <= tolerance
 
 
 def _build_algorithm_stats(
@@ -453,6 +612,7 @@ def _build_algorithm_stats(
     validation_s: float,
     warm_start_used: bool,
     arc_count: int,
+    extraction_invalid: bool,
     opt: object,
     results: object,
 ) -> Dict[str, StatisticValue]:
@@ -470,6 +630,8 @@ def _build_algorithm_stats(
         Whether a discrete warm start was applied.
     arc_count : int
         Number of vehicle arcs in the model.
+    extraction_invalid : bool
+        Whether route extraction failed to match the MILP incumbent.
     opt : object
         Pyomo solver instance, or ``None`` on solver failure.
     results : object
@@ -487,6 +649,7 @@ def _build_algorithm_stats(
         "validation_s": float(validation_s),
         "warm_start_used": bool(warm_start_used),
         "arc_count": int(arc_count),
+        "extraction_invalid": bool(extraction_invalid),
     }
     if diagnostics.termination_condition is not None:
         stats["termination_condition"] = diagnostics.termination_condition

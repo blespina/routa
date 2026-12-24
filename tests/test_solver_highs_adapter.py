@@ -96,6 +96,33 @@ def test_adapter_handles_missing_handles() -> None:
     assert diagnostics == HighsDiagnostics()
 
 
+class _Status:
+    """Fake HiGHS model status enum value."""
+
+    name = "kTimeLimit"
+
+
+class _StatusModel:
+    """Fake solver model exposing ``getModelStatus``."""
+
+    def getModelStatus(self) -> _Status:
+        """Return a time-limit model status."""
+        return _Status()
+
+
+class _StatusOpt:
+    """Fake Pyomo solver object without legacy results."""
+
+    _solver_model = _StatusModel()
+
+
+def test_adapter_maps_model_status_when_results_missing() -> None:
+    """A non-feasible solve still exposes its HiGHS termination condition."""
+    diagnostics = extract_highs_diagnostics(opt=_StatusOpt(), results=None)
+
+    assert diagnostics.termination_condition == "maxTimeLimit"
+
+
 def test_warmup_helper_returns_primitive_status() -> None:
     """The solver-owned warm-up helper reports success as a boolean."""
     assert isinstance(run_highs_warmup(), bool)

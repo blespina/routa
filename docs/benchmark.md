@@ -78,20 +78,50 @@ The objective matches the D-MDVRPTW MILP objective:
 Every solver result is passed through `verify_solution_feasibility` and the
 shared objective helper. Record fields include:
 
-- `status`: `ok`, `infeasible`, `timeout`, or `error`. Non-`ok` runs are counted
-  separately and never imputed as objective `0`.
+- `status`: backward-compatible coarse status in `ok`, `infeasible`, `timeout`,
+  or `error`. Non-`ok` runs are counted separately and never imputed as
+  objective `0`.
+- `outcome`: diagnostic classification derived from `status`,
+  `termination_condition`, `mip_gap`, `invalid_solution`, and solver errors.
 - `objective`, `deferral_cost`, `travel_cost`, `reassignment_cost`.
 - `gap_to_optimal_pct`: gap to a HiGHS proven optimal objective when available.
+  It intentionally remains blank for time-limited incumbents because no proven
+  optimum exists for them; use per-run `mip_gap` and `gap_to_best_pct` instead.
 - `gap_to_best_pct`: gap to the best feasible objective across variants,
   including when exact runs hit their time limit without an optimality proof.
 - `wall_clock_s`, `computation_time_s`, and `phase_timings` such as
   `model_build_s`, `highs_solve_s`, `validation_s`, `greedy_time_s`, and
   `exact_time_s`.
-- `termination_condition`, `mip_gap`, `instance_digest`, and `solution_digest`.
+- `termination_condition`, `mip_gap`, `invalid_solution`, `instance_digest`,
+  and `solution_digest`.
+- `warm_start_used`, `fallback_to_greedy`, `greedy_feasible`,
+  `mip_dual_bound`, and `mip_node_count`, extracted from solver
+  `algorithm_stats` when available.
+
+### Status vs. outcome semantics
+
+| `outcome` | `status` | Meaning |
+| --- | --- | --- |
+| `proven_optimal` | `ok` | Feasible solution with HiGHS optimal termination or a proven MIP gap within tolerance. |
+| `time_limit_incumbent` | `ok` | Feasible incumbent found before the time limit, without an optimality proof. |
+| `heuristic_feasible` | `ok` | Feasible result with no MILP termination diagnostics (for example greedy or a pipeline greedy fallback). |
+| `proven_infeasible` | `infeasible` | HiGHS proved the MILP infeasible. |
+| `time_limit_no_incumbent` | `infeasible` | Solver stopped at its time limit before finding a feasible incumbent. |
+| `invalid_solution` | `infeasible` | Solver returned an incumbent whose route extraction or independent validation failed (for example dropped subtour arcs). |
+| `watchdog_timeout` | `timeout` | Child process exceeded `time_limit + grace` and was killed. |
+| `solver_error` | `error` | Child exception or validation failure. |
+| `heuristic_infeasible` | `infeasible` | Constructive heuristic could not cover mandatory customers. |
 
 Summary rows report feasible rate, best/median/mean/std objective, median/p95/max
-wall time, median gaps, timeout/error/infeasible counts, and median phase
-timings per `(instance, solver, variant, time_limit)`.
+wall time, median gaps, timeout/error/infeasible counts, outcome counts
+(`outcome_<name>_count`), median MIP diagnostics (`median_mip_gap`,
+`median_mip_dual_bound`, `median_mip_node_count`), median warm-start/fallback
+flags, and wall-time saturation metrics. A run is saturated when it consumes its
+wall-time budget (`wall_clock_s >= time_limit_s`) or is killed by the watchdog;
+`saturated_count` and `saturated_time_share` measure how much of a group's wall
+time is spent in such runs. The Markdown report renders `termination_condition`
+and `mip_gap` columns, an "Outcomes by family" table, and a "Runtime saturation"
+section in addition to the existing summary table and raw status counts.
 
 ## Measurement Protocol
 
@@ -102,9 +132,14 @@ flowchart TD
     C --> D[Spawn child solve process]
     D --> E[Time only solve inside child]
     E --> F{Watchdog expired?}
-    F -- Yes --> G[Kill process group and record timeout]
-    F -- No --> H[Verify feasibility and calculate objective]
-    H --> I[Write raw and aggregated artifacts]
+    F -- Yes --> G[Kill process group and record watchdog_timeout]
+    G --> L[Write raw and aggregated artifacts]
+    F -- No --> H[Verify feasibility, extraction, and objective]
+    H --> I{Feasible and extraction valid?}
+    I -- No --> J[Classify invalid_solution, proven_infeasible, time_limit_no_incumbent, or heuristic_infeasible]
+    I -- Yes --> K[Classify proven_optimal, time_limit_incumbent, or heuristic_feasible]
+    J --> L
+    K --> L
 ```
 
 1. A warm-up subprocess absorbs Pyomo/HiGHS import and library initialization.
@@ -113,14 +148,30 @@ flowchart TD
 3. The child times only `solve()` with `time.perf_counter()`. The parent checks
    feasibility, recomputes the objective breakdown, and derives solution
    digests.
-4. Aggregation computes gaps after all records are available.
+4. The benchmark classifies each run into an outcome category from status,
+   termination condition, MIP gap, and invalid-solution flags.
+5. Aggregation computes gaps, outcome counts, and runtime saturation after all
+   records are available.
 
 ## Caveats
 
 - Exact solver results at a hit time limit are incumbents, not proven optimal;
-  inspect `termination_condition` and `mip_gap` alongside objective values.
+  inspect `termination_condition`, `mip_gap`, and `outcome` alongside objective
+  values.
 - HiGHS `warmstart_discrete_vars` is available in this environment, but its
   practical benefit is not assumed; compare `exact` and `exact_warm` directly.
+  Both `exact_warm` and `pipeline` degenerate to cold-start `exact` when greedy
+  cannot construct a feasible solution; `warm_start_used`, `greedy_feasible`,
+  and `fallback_to_greedy` record which path actually ran.
+- HiGHS runs with `threads=1` so that time-limited incumbents are reproducible
+  across `exact`, `exact_warm`, and `pipeline`; single-threading can be slower
+  than multi-threaded HiGHS on some instances, and that trade-off is accepted
+  for benchmark comparability.
+- The exact MILP includes single-commodity flow variables and depot-specific
+  incident arcs so extracted routes cannot silently drop disconnected subtours
+  or cross another vehicle's depot; invalid extraction is reported explicitly
+  via `invalid_solution` / `extraction_invalid` instead of a silent infeasible
+  status.
 - Greedy ignores `time_limit`.
 - Subprocess spawn overhead is excluded from `wall_clock_s` but included in the
   total suite runtime reported in `benchmark.json`.

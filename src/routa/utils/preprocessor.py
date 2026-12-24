@@ -3,7 +3,7 @@ r"""Pre-processing, infeasible edge filtering, and tightened Big-$M$ calculation
 import math
 from typing import Dict, List, Tuple
 
-from routa.schemas.instance import RoutingInstance
+from routa.schemas.instance import NodeType, RoutingInstance
 
 
 def calculate_travel_time(node_i, node_j) -> float:
@@ -84,7 +84,11 @@ def compute_big_m_r(
 
 
 def get_feasible_vehicle_arcs(instance: RoutingInstance) -> Dict[int, List[Tuple[int, int]]]:
-    """Filter out infeasible edges for each vehicle based on time windows and resource bounds.
+    """Filter infeasible edges for each vehicle by time windows, resources, and depot ownership.
+
+    A vehicle may only depart from and return to its own ``vehicle.depot_id``.
+    Arcs incident to any other depot are therefore excluded so that the MILP
+    cannot form cross-depot routes or disconnected depot-crossing subtours.
 
     Parameters
     ----------
@@ -104,18 +108,23 @@ def get_feasible_vehicle_arcs(instance: RoutingInstance) -> Dict[int, List[Tuple
         alpha_k = 0.0  # earliest availability for vehicle k
         R_k = vehicle.resource_max
         r_min_k = vehicle.resource_min
+        own_depot = vehicle.depot_id
 
         for i in all_nodes:
             node_i = instance.nodes[i]
+            if node_i.node_type == NodeType.DEPOT and i != own_depot:
+                continue
             for j in all_nodes:
                 if i == j:
                     continue
                 node_j = instance.nodes[j]
-                
-                # Check capability or demand constraints if applicable
-                if node_i.node_type != "depot" and node_i.demand > vehicle.capacity:
+                if node_j.node_type == NodeType.DEPOT and j != own_depot:
                     continue
-                if node_j.node_type != "depot" and node_j.demand > vehicle.capacity:
+
+                # Check capability or demand constraints if applicable
+                if node_i.node_type != NodeType.DEPOT and node_i.demand > vehicle.capacity:
+                    continue
+                if node_j.node_type != NodeType.DEPOT and node_j.demand > vehicle.capacity:
                     continue
 
                 t_tr = calculate_travel_time(node_i, node_j)

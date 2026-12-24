@@ -6,11 +6,14 @@ import json
 import pytest
 
 from routa.benchmark import cli as benchmark_cli
+from routa.benchmark import runner as benchmark_runner
 from routa.benchmark.instances import FAMILIES, generate_instance
 from routa.benchmark.runner import (
     BenchmarkConfig,
     SolveTimeoutError,
+    _child_result_for_spec,
     aggregate_summary,
+    compute_gaps,
     resolve_suite_families,
     run_benchmark,
     run_from_args,
@@ -303,3 +306,276 @@ def test_suite_resolution_rules() -> None:
     assert resolve_suite_families("smoke,tight_tw") == ["smoke", "tight_tw"]
     with pytest.raises(ValueError):
         resolve_suite_families("unknown-family")
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_outcome"),
+    [
+        (
+            {
+                "status": "ok",
+                "feasible": True,
+                "objective": 10.0,
+                "termination_condition": "optimal",
+                "mip_gap": 0.0,
+            },
+            "proven_optimal",
+        ),
+        (
+            {
+                "status": "ok",
+                "feasible": True,
+                "objective": 10.0,
+                "termination_condition": "maxTimeLimit",
+                "mip_gap": 0.25,
+            },
+            "time_limit_incumbent",
+        ),
+        (
+            {
+                "status": "ok",
+                "feasible": True,
+                "objective": 10.0,
+            },
+            "heuristic_feasible",
+        ),
+        (
+            {
+                "status": "infeasible",
+                "feasible": False,
+                "termination_condition": "infeasible",
+            },
+            "proven_infeasible",
+        ),
+        (
+            {
+                "status": "infeasible",
+                "feasible": False,
+                "termination_condition": "maxTimeLimit",
+                "mip_gap": 0.3,
+            },
+            "time_limit_no_incumbent",
+        ),
+        (
+            {
+                "status": "infeasible",
+                "feasible": False,
+                "termination_condition": "optimal",
+                "invalid_solution": True,
+            },
+            "invalid_solution",
+        ),
+        (
+            {
+                "status": "infeasible",
+                "feasible": False,
+            },
+            "heuristic_infeasible",
+        ),
+        (
+            {
+                "status": "timeout",
+                "feasible": False,
+                "wall_clock_s": 2.0,
+            },
+            "watchdog_timeout",
+        ),
+        (
+            {
+                "status": "error",
+                "feasible": False,
+                "error": "boom",
+            },
+            "solver_error",
+        ),
+    ],
+)
+def test_outcome_classification_taxonomy(payload, expected_outcome) -> None:
+    """Every outcome category is derived from status and solver diagnostics."""
+    descriptor = generate_instance("smoke", 101)
+    record = solve_one(
+        descriptor,
+        variant="exact",
+        time_limit_s=1.0,
+        executor=lambda request, timeout: dict(payload),
+    )
+    assert record.outcome == expected_outcome
+
+
+def test_non_ok_records_preserve_diagnostics_and_render_them(tmp_path) -> None:
+    """Termination condition and MIP gap survive non-ok payloads and report.md."""
+    payload = {
+        "status": "infeasible",
+        "feasible": False,
+        "wall_clock_s": 1.01,
+        "termination_condition": "maxTimeLimit",
+        "mip_gap": 0.1432,
+        "invalid_solution": False,
+    }
+    config = BenchmarkConfig(
+        suite="smoke",
+        solvers=["exact"],
+        time_limits=[1.0],
+        repeats=1,
+        seeds=[101],
+        warmup=False,
+        out_dir=str(tmp_path),
+    )
+    report = run_benchmark(
+        config,
+        executor=lambda request, timeout: dict(payload),
+    )
+    record = report.records[0]
+    assert record.status == "infeasible"
+    assert record.outcome == "time_limit_no_incumbent"
+    assert record.termination_condition == "maxTimeLimit"
+    assert record.mip_gap == pytest.approx(0.1432)
+    assert report.summary[0].termination_condition == "maxTimeLimit"
+    assert report.summary[0].median_mip_gap == pytest.approx(0.1432)
+
+    write_outputs(report, tmp_path, "both")
+    markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "termination_condition" in markdown
+    assert "maxTimeLimit" in markdown
+    assert "1.0100" in markdown or "0.143" in markdown
+    assert "0.1432" in markdown
+    assert "time_limit_no_incumbent" in markdown
+    assert "Runtime saturation" in markdown
+
+
+def test_aggregate_summary_outcomes_and_saturation() -> None:
+    """Summary counts outcomes and reports wall-time saturation metrics."""
+    descriptor = generate_instance("smoke", 101)
+    records = [
+        solve_one(
+            descriptor,
+            variant="exact",
+            time_limit_s=1.0,
+            executor=lambda request, timeout: {
+                "status": "ok",
+                "feasible": True,
+                "objective": 10.0,
+                "wall_clock_s": 0.2,
+                "termination_condition": "optimal",
+                "mip_gap": 0.0,
+            },
+        ),
+        solve_one(
+            descriptor,
+            variant="exact",
+            time_limit_s=1.0,
+            executor=lambda request, timeout: {
+                "status": "ok",
+                "feasible": True,
+                "objective": 11.0,
+                "wall_clock_s": 1.05,
+                "termination_condition": "maxTimeLimit",
+                "mip_gap": 0.2,
+            },
+        ),
+        solve_one(
+            descriptor,
+            variant="exact",
+            time_limit_s=1.0,
+            executor=lambda request, timeout: {
+                "status": "timeout",
+                "feasible": False,
+                "wall_clock_s": 1.5,
+            },
+        ),
+    ]
+    compute_gaps(records)
+    summary = aggregate_summary(records)[0]
+
+    assert summary.outcome_proven_optimal_count == 1
+    assert summary.outcome_time_limit_incumbent_count == 1
+    assert summary.outcome_watchdog_timeout_count == 1
+    assert summary.outcome_solver_error_count == 0
+    assert summary.saturated_count == 2
+    assert summary.saturated_time_share == pytest.approx(2.55 / 2.75)
+
+
+def test_child_payload_persists_algorithm_stats_diagnostics(
+    monkeypatch,
+) -> None:
+    """Warm-start, fallback, and MIP diagnostics flow from child stats."""
+    descriptor = generate_instance("smoke", 101)
+    from routa.schemas.solution import RoutingSolution, SolutionMetrics
+
+    def fake_solve(instance, variant, config):
+        return RoutingSolution(
+            instance_id=instance.instance_id,
+            metrics=SolutionMetrics(
+                is_feasible=True,
+                computation_time=0.01,
+                objective_value=10.0,
+            ),
+            solver_name="BranchAndCutSolver",
+            algorithm_stats={
+                "warm_start_used": False,
+                "fallback_to_greedy": False,
+                "greedy_feasible": False,
+                "mip_dual_bound": 9.5,
+                "mip_node_count": 12,
+                "termination_condition": "maxTimeLimit",
+                "mip_gap": 0.05,
+            },
+        )
+
+    monkeypatch.setattr(benchmark_runner, "solve_variant", fake_solve)
+    payload = _child_result_for_spec(
+        {
+            "instance": descriptor.instance.model_dump(mode="json"),
+            "variant": "pipeline",
+            "time_limit_s": 1.0,
+            "mip_rel_gap": 1e-4,
+            "random_seed": 42,
+        }
+    )
+    assert payload["warm_start_used"] is False
+    assert payload["fallback_to_greedy"] is False
+    assert payload["greedy_feasible"] is False
+    assert payload["mip_dual_bound"] == pytest.approx(9.5)
+    assert payload["mip_node_count"] == 12
+
+    record = solve_one(
+        descriptor,
+        variant="pipeline",
+        time_limit_s=1.0,
+        executor=lambda request, timeout: {
+            "status": "ok",
+            "feasible": True,
+            "objective": 10.0,
+            "wall_clock_s": 0.05,
+            "phase_timings": {"model_build_s": 0.01},
+            "warm_start_used": False,
+            "fallback_to_greedy": False,
+            "greedy_feasible": False,
+            "mip_dual_bound": 9.5,
+            "mip_node_count": 12,
+            "termination_condition": "maxTimeLimit",
+            "mip_gap": 0.05,
+        },
+    )
+    assert record.warm_start_used is False
+    assert record.fallback_to_greedy is False
+    assert record.greedy_feasible is False
+    assert record.mip_dual_bound == pytest.approx(9.5)
+    assert record.mip_node_count == 12
+    summary = aggregate_summary([record])[0]
+    assert summary.median_mip_dual_bound == pytest.approx(9.5)
+    assert summary.median_mip_node_count == pytest.approx(12.0)
+
+
+def test_real_subprocess_exact_warm_reports_warm_start() -> None:
+    """Real subprocess exact_warm persists warm-start diagnostics."""
+    descriptor = generate_instance("smoke", 101)
+    record = solve_one(
+        descriptor,
+        variant="exact_warm",
+        time_limit_s=2.0,
+        repeat=1,
+    )
+    assert record.status == "ok"
+    assert record.warm_start_used is True
+    assert record.fallback_to_greedy is None or record.fallback_to_greedy is False

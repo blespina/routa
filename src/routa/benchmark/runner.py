@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from routa.benchmark.instances import (
     DEFAULT_SEEDS,
@@ -50,6 +50,17 @@ PHASE_TIMING_KEYS: Tuple[str, ...] = (
     "validation_s",
     "greedy_time_s",
     "exact_time_s",
+)
+OUTCOMES: Tuple[str, ...] = (
+    "proven_optimal",
+    "time_limit_incumbent",
+    "heuristic_feasible",
+    "proven_infeasible",
+    "time_limit_no_incumbent",
+    "invalid_solution",
+    "watchdog_timeout",
+    "solver_error",
+    "heuristic_infeasible",
 )
 _CHILD_MARKER = "__ROUTA_BENCHMARK_RESULT__:"
 
@@ -120,7 +131,9 @@ class BenchmarkRecord(BaseModel):
     mip_rel_gap: float
     repeat: int
     status: str
+    outcome: str = ""
     feasible: bool
+    invalid_solution: bool = False
     objective: Optional[float] = None
     deferral_cost: Optional[float] = None
     travel_cost: Optional[float] = None
@@ -132,9 +145,21 @@ class BenchmarkRecord(BaseModel):
     phase_timings: Dict[str, float] = Field(default_factory=dict)
     termination_condition: Optional[str] = None
     mip_gap: Optional[float] = None
+    warm_start_used: Optional[bool] = None
+    fallback_to_greedy: Optional[bool] = None
+    greedy_feasible: Optional[bool] = None
+    mip_dual_bound: Optional[float] = None
+    mip_node_count: Optional[int] = None
     instance_digest: str
     solution_digest: Optional[str] = None
     error: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _populate_outcome(self) -> "BenchmarkRecord":
+        """Populate a missing outcome from status and solver diagnostics."""
+        if not self.outcome:
+            self.outcome = classify_outcome(self)
+        return self
 
 
 class SummaryRecord(BaseModel):
@@ -156,9 +181,27 @@ class SummaryRecord(BaseModel):
     max_wall_clock_s: float = 0.0
     median_gap_to_optimal_pct: Optional[float] = None
     median_gap_to_best_pct: Optional[float] = None
+    termination_condition: Optional[str] = None
+    median_mip_gap: Optional[float] = None
+    median_warm_start_used: Optional[float] = None
+    median_fallback_to_greedy: Optional[float] = None
+    median_greedy_feasible: Optional[float] = None
+    median_mip_dual_bound: Optional[float] = None
+    median_mip_node_count: Optional[float] = None
     timeout_count: int = 0
     error_count: int = 0
     infeasible_count: int = 0
+    outcome_proven_optimal_count: int = 0
+    outcome_time_limit_incumbent_count: int = 0
+    outcome_heuristic_feasible_count: int = 0
+    outcome_proven_infeasible_count: int = 0
+    outcome_time_limit_no_incumbent_count: int = 0
+    outcome_invalid_solution_count: int = 0
+    outcome_watchdog_timeout_count: int = 0
+    outcome_solver_error_count: int = 0
+    outcome_heuristic_infeasible_count: int = 0
+    saturated_count: int = 0
+    saturated_time_share: float = 0.0
     median_phase_timings: Dict[str, float] = Field(default_factory=dict)
 
 
@@ -258,6 +301,51 @@ def _extract_mip_gap(solution: RoutingSolution) -> Optional[float]:
     return None
 
 
+def _extract_bool_stat(
+    solution: RoutingSolution, key: str
+) -> Optional[bool]:
+    """Extract an optional boolean algorithm statistic."""
+    value = solution.algorithm_stats.get(key)
+    if isinstance(value, bool):
+        return value
+    return None
+
+
+def _extract_float_stat(
+    solution: RoutingSolution, key: str
+) -> Optional[float]:
+    """Extract an optional finite float algorithm statistic."""
+    value = solution.algorithm_stats.get(key)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        numeric = float(value)
+        if math.isfinite(numeric):
+            return numeric
+    return None
+
+
+def _extract_int_stat(
+    solution: RoutingSolution, key: str
+) -> Optional[int]:
+    """Extract an optional finite integer algorithm statistic."""
+    value = solution.algorithm_stats.get(key)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _extract_solver_diagnostics(solution: RoutingSolution) -> Dict[str, Any]:
+    """Extract benchmark diagnostics from solver algorithm statistics."""
+    return {
+        "warm_start_used": _extract_bool_stat(solution, "warm_start_used"),
+        "fallback_to_greedy": _extract_bool_stat(solution, "fallback_to_greedy"),
+        "greedy_feasible": _extract_bool_stat(solution, "greedy_feasible"),
+        "mip_dual_bound": _extract_float_stat(solution, "mip_dual_bound"),
+        "mip_node_count": _extract_int_stat(solution, "mip_node_count"),
+    }
+
+
 def _child_result_for_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Execute one solver solve inside the child process."""
     instance = RoutingInstance.model_validate(payload["instance"])
@@ -283,7 +371,11 @@ def _child_result_for_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
     phase_timings = _extract_phase_timings(solution)
     termination_condition = _extract_termination_condition(solution)
     mip_gap = _extract_mip_gap(solution)
+    diagnostics = _extract_solver_diagnostics(solution)
     computation_time_s = float(solution.metrics.computation_time)
+    extraction_invalid = bool(
+        solution.algorithm_stats.get("extraction_invalid", False)
+    )
     try:
         feasible = bool(solution.metrics.is_feasible) and bool(
             verify_solution_feasibility(instance, solution)
@@ -297,18 +389,28 @@ def _child_result_for_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
             "phase_timings": phase_timings,
             "termination_condition": termination_condition,
             "mip_gap": mip_gap,
+            **diagnostics,
             "error": f"validation failed: {type(exc).__name__}: {exc}",
         }
 
     if not feasible:
+        term = (termination_condition or "").lower()
+        claims_optimal = "optimal" in term and "infeasible" not in term
+        invalid_solution = bool(
+            extraction_invalid
+            or solution.metrics.is_feasible
+            or claims_optimal
+        )
         return {
             "status": "infeasible",
             "feasible": False,
+            "invalid_solution": invalid_solution,
             "wall_clock_s": wall_clock_s,
             "computation_time_s": computation_time_s,
             "phase_timings": phase_timings,
             "termination_condition": termination_condition,
             "mip_gap": mip_gap,
+            **diagnostics,
             "solution_digest": solution_digest(solution),
         }
 
@@ -326,6 +428,7 @@ def _child_result_for_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
         "phase_timings": phase_timings,
         "termination_condition": termination_condition,
         "mip_gap": mip_gap,
+        **diagnostics,
         "solution_digest": solution_digest(solution),
     }
 
@@ -405,6 +508,12 @@ def _record_from_child_payload(
     if status not in {"ok", "infeasible", "timeout", "error"}:
         status = "error"
     feasible = bool(payload.get("feasible", False)) and status == "ok"
+    mip_gap = payload.get("mip_gap")
+    if isinstance(mip_gap, (int, float)) and not isinstance(mip_gap, bool):
+        numeric_gap = float(mip_gap)
+        mip_gap = numeric_gap if math.isfinite(numeric_gap) else None
+    else:
+        mip_gap = None
     return BenchmarkRecord(
         instance_id=descriptor.instance_id,
         family=descriptor.family,
@@ -419,6 +528,7 @@ def _record_from_child_payload(
         repeat=int(repeat),
         status=status,
         feasible=feasible,
+        invalid_solution=bool(payload.get("invalid_solution", False)),
         objective=payload.get("objective") if status == "ok" else None,
         deferral_cost=payload.get("deferral_cost") if status == "ok" else None,
         travel_cost=payload.get("travel_cost") if status == "ok" else None,
@@ -430,7 +540,12 @@ def _record_from_child_payload(
             for key, value in dict(payload.get("phase_timings", {})).items()
         },
         termination_condition=payload.get("termination_condition"),
-        mip_gap=payload.get("mip_gap"),
+        mip_gap=mip_gap,
+        warm_start_used=payload.get("warm_start_used"),
+        fallback_to_greedy=payload.get("fallback_to_greedy"),
+        greedy_feasible=payload.get("greedy_feasible"),
+        mip_dual_bound=payload.get("mip_dual_bound"),
+        mip_node_count=payload.get("mip_node_count"),
         instance_digest=descriptor.instance_digest,
         solution_digest=payload.get("solution_digest"),
         error=payload.get("error"),
@@ -545,8 +660,62 @@ def _is_proven_optimal(record: BenchmarkRecord) -> bool:
     return False
 
 
+def classify_outcome(record: BenchmarkRecord) -> str:
+    """Derive the diagnostic outcome category for a benchmark record.
+
+    Parameters
+    ----------
+    record : BenchmarkRecord
+        Benchmark record with status and solver diagnostics.
+
+    Returns
+    -------
+    str
+        Outcome label distinguishing optimal proofs, incumbents, infeasible
+        heuristics, timeouts, invalid extractions, and solver errors.
+    """
+    if record.status == "timeout":
+        return "watchdog_timeout"
+    if record.status == "error":
+        return "solver_error"
+    term = (record.termination_condition or "").lower()
+    is_time_limited = "time" in term or "limit" in term
+    if record.status == "infeasible":
+        if record.invalid_solution:
+            return "invalid_solution"
+        if "infeasible" in term and not is_time_limited:
+            return "proven_infeasible"
+        if is_time_limited:
+            return "time_limit_no_incumbent"
+        if "optimal" in term and "infeasible" not in term:
+            return "invalid_solution"
+        return "heuristic_infeasible"
+    if record.status == "ok":
+        if record.invalid_solution:
+            return "invalid_solution"
+        if _is_proven_optimal(record):
+            return "proven_optimal"
+        if is_time_limited or record.mip_gap is not None:
+            return "time_limit_incumbent"
+        return "heuristic_feasible"
+    return "solver_error"
+
+
+def _is_saturated(record: BenchmarkRecord) -> bool:
+    """Return whether a run consumed its wall-time budget."""
+    if record.status == "timeout":
+        return True
+    return record.time_limit_s > 0 and (
+        record.wall_clock_s >= record.time_limit_s
+    )
+
+
 def compute_gaps(records: Sequence[BenchmarkRecord]) -> List[BenchmarkRecord]:
     """Populate optimal and best-feasible gaps on benchmark records.
+
+    ``gap_to_optimal_pct`` intentionally remains ``None`` for time-limited
+    incumbents because no proven optimal reference exists for them; use
+    ``gap_to_best_pct`` and the per-run ``mip_gap`` diagnostics instead.
 
     Parameters
     ----------
@@ -656,6 +825,56 @@ def aggregate_summary(
             for phase_key, values in sorted(phase_values.items())
             if values
         }
+        terminations = sorted(
+            {
+                record.termination_condition
+                for record in group
+                if record.termination_condition
+            }
+        )
+        mip_gaps = [
+            float(record.mip_gap)
+            for record in group
+            if record.mip_gap is not None
+        ]
+        bool_stat_values: Dict[str, List[float]] = {
+            "warm_start_used": [],
+            "fallback_to_greedy": [],
+            "greedy_feasible": [],
+        }
+        for record in group:
+            for stat_key in bool_stat_values:
+                value = getattr(record, stat_key)
+                if value is not None:
+                    bool_stat_values[stat_key].append(1.0 if value else 0.0)
+        dual_bounds = [
+            float(record.mip_dual_bound)
+            for record in group
+            if record.mip_dual_bound is not None
+        ]
+        node_counts = [
+            float(record.mip_node_count)
+            for record in group
+            if record.mip_node_count is not None
+        ]
+        outcome_counts = {
+            outcome: 0 for outcome in OUTCOMES
+        }
+        for record in group:
+            outcome = record.outcome or classify_outcome(record)
+            outcome_counts[outcome] = outcome_counts.get(outcome, 0) + 1
+        saturated_records = [record for record in group if _is_saturated(record)]
+        total_wall_time = sum(wall_times)
+        saturated_time = sum(
+            float(record.wall_clock_s) for record in saturated_records
+        )
+        saturated_time_share = (
+            saturated_time / total_wall_time if total_wall_time > 0 else 0.0
+        )
+        outcome_fields = {
+            f"outcome_{outcome}_count": outcome_counts.get(outcome, 0)
+            for outcome in OUTCOMES
+        }
         summary.append(
             SummaryRecord(
                 instance_id=instance_id,
@@ -682,12 +901,28 @@ def aggregate_summary(
                 max_wall_clock_s=max(wall_times) if wall_times else 0.0,
                 median_gap_to_optimal_pct=_median_or_none(gaps_optimal),
                 median_gap_to_best_pct=_median_or_none(gaps_best),
+                termination_condition=", ".join(terminations) if terminations else None,
+                median_mip_gap=_median_or_none(mip_gaps),
+                median_warm_start_used=_median_or_none(
+                    bool_stat_values["warm_start_used"]
+                ),
+                median_fallback_to_greedy=_median_or_none(
+                    bool_stat_values["fallback_to_greedy"]
+                ),
+                median_greedy_feasible=_median_or_none(
+                    bool_stat_values["greedy_feasible"]
+                ),
+                median_mip_dual_bound=_median_or_none(dual_bounds),
+                median_mip_node_count=_median_or_none(node_counts),
                 timeout_count=sum(1 for r in group if r.status == "timeout"),
                 error_count=sum(1 for r in group if r.status == "error"),
                 infeasible_count=sum(
                     1 for r in group if r.status == "infeasible"
                 ),
+                saturated_count=len(saturated_records),
+                saturated_time_share=saturated_time_share,
                 median_phase_timings=median_phase_timings,
+                **outcome_fields,
             )
         )
     return summary
@@ -1023,9 +1258,9 @@ def render_markdown_report(report: BenchmarkReport) -> str:
     lines.append(
         "| Instance | Family | Solver | Variant | Limit (s) | Feasible | "
         "Best obj | Median obj | Gap opt (%) | Gap best (%) | Median wall (s) | "
-        "p95 wall (s) | Timeouts | Errors |"
+        "p95 wall (s) | termination_condition | mip_gap | Timeouts | Errors |"
     )
-    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for item in report.summary:
         lines.append(
             "| "
@@ -1043,12 +1278,58 @@ def render_markdown_report(report: BenchmarkReport) -> str:
                     _format_float(item.median_gap_to_best_pct, 3),
                     _format_float(item.median_wall_clock_s, 4),
                     _format_float(item.p95_wall_clock_s, 4),
+                    item.termination_condition or "-",
+                    _format_float(item.median_mip_gap, 4),
                     str(item.timeout_count),
                     str(item.error_count),
                 ]
             )
             + " |"
         )
+    lines.append("")
+    lines.append("## Outcomes by family")
+    lines.append("")
+    outcomes_by_family: Dict[str, Dict[str, int]] = {}
+    for record in report.records:
+        family_counts = outcomes_by_family.setdefault(record.family, {})
+        outcome = record.outcome or classify_outcome(record)
+        family_counts[outcome] = family_counts.get(outcome, 0) + 1
+    lines.append("| Family | " + " | ".join(OUTCOMES) + " |")
+    lines.append("| --- | " + " | ".join("---" for _ in OUTCOMES) + " |")
+    for family in sorted(outcomes_by_family):
+        counts = outcomes_by_family[family]
+        lines.append(
+            "| "
+            + " | ".join(
+                [family] + [str(counts.get(outcome, 0)) for outcome in OUTCOMES]
+            )
+            + " |"
+        )
+    lines.append("")
+    lines.append("## Runtime saturation")
+    lines.append("")
+    total_runs = len(report.records)
+    saturated_records = [
+        record for record in report.records if _is_saturated(record)
+    ]
+    total_wall_time = sum(
+        float(record.wall_clock_s) for record in report.records
+    )
+    saturated_wall_time = sum(
+        float(record.wall_clock_s) for record in saturated_records
+    )
+    saturated_share = (
+        saturated_wall_time / total_wall_time if total_wall_time > 0 else 0.0
+    )
+    lines.append(
+        f"- Saturated runs: {len(saturated_records)} / {total_runs}"
+    )
+    lines.append(
+        f"- Saturated wall-time share: {_format_float(saturated_share, 4)}"
+    )
+    lines.append(
+        f"- Total measured wall time: {_format_float(total_wall_time, 2)} s"
+    )
     lines.append("")
     lines.append("## Raw Status Counts")
     lines.append("")
