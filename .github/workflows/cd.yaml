@@ -1,0 +1,198 @@
+# ==============================================================================
+# Routa Continuous Delivery (.github/workflows/cd.yml)
+#
+# Triggered only on `v*.*.*` tag pushes.
+#   1. verify            — runs `make verify` (ruff, pytest, schema-check).
+#   2. check_tag_on_main — hard-fails (exit 1) if the tagged commit is NOT an
+#                          ancestor of `origin/main` so tags created on `develop`
+#                          are visibly rejected and cannot trigger a release.
+#   3. release           — builds docs + PDF, pushes Docker image to GHCR with
+#                          immutable digest, extracts notes from CHANGELOG.md,
+#                          creates the GitHub Release, and syncs a sanitized
+#                          snapshot to the public mirror.
+# ==============================================================================
+
+name: CD
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository_owner }}/routa
+  MIRROR_REPO: ${{ github.repository_owner }}/routa-public
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # 1. Verification gate before any release artifact is built
+  # ----------------------------------------------------------------------------
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run lint, tests, and schema contract check
+        run: make verify
+
+  # ----------------------------------------------------------------------------
+  # 2. Release Guard — hard-fails if the pushed v*.*.* tag is not on main
+  # ----------------------------------------------------------------------------
+  check_tag_on_main:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag commit is on main
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "${{ github.sha }}" refs/remotes/origin/main; then
+            echo "::error::Tag ${{ github.ref_name }} (${{ github.sha }}) is not an ancestor of origin/main; aborting release." >&2
+            exit 1
+          fi
+
+  # ----------------------------------------------------------------------------
+  # 3. Release — runs only after verify and check_tag_on_main both pass
+  # ----------------------------------------------------------------------------
+  release:
+    needs: [verify, check_tag_on_main]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+
+    steps:
+      - name: Checkout full tag history for archive export
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install package with dev and docs extras
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,docs]"
+
+      - name: Install LaTeX toolchain for PDF specification
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends texlive-latex-base texlive-latex-extra latexmk
+
+      - name: Build MkDocs site, PDF specification, and checksums
+        run: |
+          make docs-build
+          make pdf
+          sha256sum docs/math_formulation.pdf > SHA256SUMS
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push serve/UI Docker image + capture digest
+        id: docker_build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          outputs: type=image,push=true,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { flag=1; next }
+            /^## \[/ { flag=0 }
+            flag
+          ' CHANGELOG.md > /tmp/release_notes.md
+
+          if [ ! -s /tmp/release_notes.md ]; then
+            echo "Error: missing or empty CHANGELOG.md entry for ${VERSION}" >&2
+            exit 1
+          fi
+
+          {
+            echo ""
+            echo "### Container Digest"
+            echo "- Image: \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}\`"
+            echo "- Digest: \`${{ steps.docker_build.outputs.digest }}\`"
+          } >> /tmp/release_notes.md
+
+      - name: Create GitHub Release with PDF and checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            docs/math_formulation.pdf \
+            SHA256SUMS \
+            --title "Routa ${{ github.ref_name }}" \
+            --notes-file /tmp/release_notes.md
+
+      - name: Export and push sanitized snapshot to public mirror
+        env:
+          MIRROR_TOKEN: ${{ secrets.MIRROR_DEPLOY_TOKEN }}
+        run: |
+          WORK_DIR="$(mktemp -d)"
+          MIRROR_DIR="$(mktemp -d)"
+
+          # Export exact tagged tree without internal git history
+          git archive --format=tar "${{ github.ref_name }}" | tar -x -C "$WORK_DIR"
+
+          # Remove internal agent configs, local outputs, and generated artifacts
+          rm -rf \
+            "$WORK_DIR/AGENTS.md" \
+            "$WORK_DIR/opencode.json" \
+            "$WORK_DIR/runs" \
+            "$WORK_DIR/site" \
+            "$WORK_DIR/docs/"*.pdf
+
+          # Abort if internal filenames leaked into public docs
+          if grep -rnE "AGENTS\.md|opencode\.json" "$WORK_DIR/README.md" "$WORK_DIR/docs" 2>/dev/null; then
+            echo "Sanitization failed: forbidden internal reference found" >&2
+            exit 1
+          fi
+
+          git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/${MIRROR_REPO}.git" "$MIRROR_DIR"
+          rsync -a --delete --exclude='.git/' "$WORK_DIR/" "$MIRROR_DIR/"
+
+          cd "$MIRROR_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Release ${{ github.ref_name }}"
+            git tag -f "${{ github.ref_name }}"
+            git push origin HEAD --force
+            git push origin "${{ github.ref_name }}" --force
+          fi

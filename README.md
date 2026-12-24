@@ -1,8 +1,27 @@
 # Routa
 
-A modular, production-structured Python engine for **Dynamic Multi-Depot Vehicle Routing and Scheduling with Time Windows, Resource/Capacity Bounds, and Reassignment Control (`D-MDVRPTW`)**.
+[![Release](https://img.shields.io/github/v/release/%3Cowner%3E/routa?label=release)](https://github.com/%3Cowner%3E/routa/releases/tag/v1.0.0) 
+[![Docs](https://img.shields.io/badge/docs-MkDocs%20\(v1.0.0\)-blue)](https://%3Cowner%3E.github.io/routa/) 
+[![PDF Spec](https://img.shields.io/badge/spec-PDF%20\(v1.0.0\)-red)](https://github.com/%3Cowner%3E/routa/releases/download/v1.0.0/math_formulation.pdf) 
+[![Python](https://img.shields.io/badge/python-%3E%3D3.11-3776AB?logo=python&logoColor=white)](pyproject.toml)
 
-Built to pair **Operations Research rigor** (exact / bounded-gap MILP with tightened big-$M$ bounds, warm-starting, and optimality-gap certification) with **clean software engineering**.
+
+## Quickstart (Docker — Port `8080`)
+
+Run the HMI connected to the stateless backend with zero host solver setup:
+
+```bash
+docker run --rm -p 8080:8080 ghcr.io/<owner>/routa:v1.0.0
+```
+
+For local batch runs (`sim`), mount a scenario directory and output folder explicitly.
+
+## Key Architectural Trade-offs
+
+* **Symmetrical boundaries (`io/`):** Pydantic v2 DTOs and explicit mappers isolate domain/solver code from JSON and WebSocket transport.
+* **Stateless `serve` vs. persistent `sim`:** `serve` keeps execution strictly in-memory; local runs write `plan.json`, `trace.jsonl`, and `audit.json`, reconciled client-side via `input_hash`.
+* **Schema-first HMI:** Handshake schema exposure reduces UI/backend drift while keeping authoritative invariants inside the domain layer.
+
 
 ---
 
@@ -34,21 +53,6 @@ $$\min Z = \sum_{i \in N(t_e)} P_i y_i + \sum_{k} \sum_{(i,j) \in E} c_{ijk} x_{
 Complete mathematical derivations, valid inequalities, big-$M$ tightening, and ALNS operator mechanics live in [`docs/math_formulation.tex`](docs/math_formulation.tex).
 
 ---
-
-## Project Structure
-
-```text
-.
-├── src/             # Source code modules (business logic, models)
-├── tests/           # Targeted unit tests (pytest)
-├── docs/            # Technical documentation, API references and UML diagrams (MkDocs + Mermaid)
-├── AGENTS.md        # Operational directives for the autonomous agent
-├── pyproject.toml   # Ruff configuration (linter, NumPy docstrings) and metadata
-├── opencode.json    # Inference configuration for the local agent
-├── mkdocs.yml       # MkDocs documentation configuration with mkdocstrings & Mermaid.js
-├── Dockerfile       # Isolated Ubuntu container environment
-└── Makefile         # Utility project commands
-```
 
 ## System Architecture & Component Interaction
 
@@ -131,7 +135,7 @@ No files or database state are written, and event application remains
 deferred. See [`docs/serve.md`](docs/serve.md) for the wire protocol, mapping
 table, cancellation semantics, and limitations.
 
-### ALNS Example
+### Rolling-Horizon & ALNS Walkthrough
 
 ```python
 from routa.schemas.solution import SolverConfig
@@ -176,52 +180,26 @@ and the fixed-axis route visualization.
 See [`docs/benchmark.md`](docs/benchmark.md) for the deterministic solver
 benchmark suite, measurement protocol, metric definitions, and report format.
 
+## Project Structure
+
+```text
+.
+├── src/             # Source code modules (business logic, models)
+├── tests/           # Targeted unit tests (pytest)
+├── docs/            # Technical documentation, API references and UML diagrams (MkDocs + Mermaid)
+├── AGENTS.md        # Operational directives for the autonomous agent
+├── pyproject.toml   # Ruff configuration (linter, NumPy docstrings) and metadata
+├── opencode.json    # Inference configuration for the local agent
+├── mkdocs.yml       # MkDocs documentation configuration with mkdocstrings & Mermaid.js
+├── Dockerfile       # Isolated Ubuntu container environment
+└── Makefile         # Utility project commands
+```
+
 ## Key Commands
 
-The project uses `Make` to simplify running common tasks:
-
-- **Run unit tests:**
-  ```bash
-  make test
-  ```
-- **Check linting (Ruff & NumPy style):**
-  ```bash
-  make lint
-  ```
-- **Build documentation (strict validation):**
-  ```bash
-  make docs-build
-  ```
-- **Serve documentation locally:**
-  ```bash
-  make docs-serve
-  ```
-- **Run the NiceGUI HMI:**
-  ```bash
-  pip install -e ".[ui]"
-  routa ui
-  ```
-- **Run the stateless WebSocket simulation server:**
-  ```bash
-  pip install -e ".[serve]"
-  routa serve start --host 127.0.0.1 --port 8765 --max-size 1048576
-  ```
-- **Run the solver benchmark suite:**
-  ```bash
-  make benchmark BENCH_ARGS="--suite smoke --quick --format both"
-  routa benchmark --suite full --solvers greedy,exact,exact_warm,pipeline \
-      --time-limits 5,20 --repeats 3 --mip-rel-gap 1e-4 --out benchmark_runs/full
-  ```
-- **Regenerate or check the transport JSON Schema artifact:**
-  ```bash
-  make schema
-  make schema-check
-  ```
-- **Clean temporary compilation files:**
-  ```bash
-  make clean
-  ```
-
-
-
-
+* `make verify` — Run `ruff`, `pytest`, and `schema-check`
+* `make docs-build` / `make pdf` — Build MkDocs site and compile `docs/math_formulation.pdf`
+* `make benchmark` — Run the smoke/benchmark suite (`BENCH_ARGS` overridable)
+* `make ui` — Launch the NiceGUI HMI locally
+* `make schema` / `make schema-check` — Export or verify `schemas/transport-v1.schema.json`
+* `make clean` — Remove build, cache, and LaTeX auxiliary artifacts

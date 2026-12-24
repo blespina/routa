@@ -13,14 +13,28 @@ build/
 eggs/
 *.egg
 
+# Virtual environments
+.venv/
+venv/
+ENV/
+
 # Unit test / coverage reports
 .pytest_cache/
 .coverage
 htmlcov/
 .tox/
+.ruff_cache/
+.mypy_cache/
 
-# MkDocs build output
+# Documentation & LaTeX build artifacts
 site/
+docs/*.pdf
+docs/*.aux
+docs/*.fdb_latexmk
+docs/*.fls
+docs/*.log
+docs/*.out
+docs/*.synctex.gz
 
 # IDE / Editor files
 .vscode/
@@ -29,5 +43,15 @@ site/
 *.swo
 .DS_Store
 
-# Benchmark outputs
+# Simulation, benchmark & release-staging outputs
+runs/
 benchmark_runs/
+SHA256SUMS
+RELEASE_NOTES.md
+*.log
+
+# Local AI / agentic coding configs (keep out of public mirror)
+AGENTS.md
+agent.py
+opencode.json
+open_code.json
