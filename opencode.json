@@ -1,50 +1,38 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "google": {
+      "settings": {
+        "apiKey": "{env:GEMINI_API_KEY}"
+      }
+    },
+    "openai": {
+      "settings": {
+        "apiKey": "{env:OPENAI_API_KEY}"
+      }
+    }
+  },
+  "instructions": ["AGENTS.md"],
   "agents": {
     "plan": {
-      "model": "opencode/hy4-flash-free",
-      "fallback_models": [
-        "opencode/muse-ember-1.1-free",
-        "opencode/deepseek-v4.1-flash-free"
-      ],
-      "instructions": "AGENTS.md",
-      "temperature": 0.3,
-      "reasoning_effort": "high",
-      "limit": {
-        "context": 128000,
-        "output": 32768
-      }
+      "model": "opencode/hy4-flash-free#high"
     },
     "build": {
-      "model": "opencode/deepseek-v4.1-flash-free",
-      "fallback_models": [
-        "opencode/mimo-v2.6-flash-free",
-        "opencode/flint-v1.1-free"
-      ],
-      "instructions": "AGENTS.md",
-      "temperature": 0.1,
-      "reasoning_effort": "low",
-      "limit": {
-        "context": 64000,
-        "output": 16384
-      }
+      "model": "opencode/deepseek-v4.1-flash-free#low",
+      "system": "After completing all edits and tests for a task, invoke the `review` subagent via the subagent tool with a summary of the plan and changed files, and wait for its findings before finishing.",
+      "permissions": [
+        {
+          "action": "subagent",
+          "resource": "review",
+          "effect": "allow"
+        }
+      ]
     },
     "review": {
-      "description": "Post-build adversarial diff, invariant, edge-case, and test-coverage reviewer",
+      "description": "MUST BE USED after every build completes. Audits diffs strictly against the approved plan for regressions, logic bugs, edge cases, contract/API mismatches, and missing tests without modifying files.",
       "mode": "subagent",
-      "model": "opencode/muse-ember-1.1-free",
-      "fallback_models": [
-        "opencode/subq-savant-1.4-free",
-        "opencode/deepseek-v4.1-flash-free"
-      ],
-      "instructions": "AGENTS.md",
+      "model": "opencode/muse-ember-1.1-free#high",
       "system": "Audit the recent build strictly against the approved plan and repository conventions. Focus on regressions, logic bugs, edge cases, contract/API mismatches, and missing tests. Do not modify files; return prioritized findings with file and line references.",
-      "temperature": 0.1,
-      "reasoning_effort": "high",
-      "limit": {
-        "context": 128000,
-        "output": 16384
-      },
       "permissions": [
         {
           "action": "edit",
