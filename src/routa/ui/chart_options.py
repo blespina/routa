@@ -168,6 +168,8 @@ def build_route_chart_options(
             }
         )
     return {
+        "animation": False,
+        "grid": {"left": 40, "right": 20, "top": 24, "bottom": 32},
         "xAxis": {
             "type": "value",
             "min": bounds.min_x,

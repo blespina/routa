@@ -58,30 +58,36 @@ containment.
 
 | Zone | Contents |
 | --- | --- |
-| Header (`h-12`) | `ROUTA` wordmark; WebSocket status badge pairing icon + text + semantic color; monospace `schema_version: 1`; monospace `run_id`; outlined secondary `Load JSON` and `Export` buttons. |
-| Sidebar (380px) | Sticky `dense` tabs `Scenario`, `Nodes`, `Vehicles`, `Events` above `ui.tab_panels(animated=False, keep_alive=True)`. Scenario nests `Structured Form` / `JSON` sub-tabs, the shared validation badge/issue list, `Validate`, `Format JSON`, `Server URL` input, and `Connect`. Nodes, Vehicles, and Events carry compact 2-column field-card grids with per-card `Remove` confirmation dialogs and bottom `Add ...` buttons. |
-| Main workspace | 4-card KPI strip (`Status`, `Objective`, `Violations`, `Step`), a flex hero card (`Route / Network` caption, `plan_id`, and the ECharts canvas with no `aspect-square`), and the bottom control bar. The KPI `Objective` value is a `—` placeholder because `StepResultDTO` defines no objective field; `Step` shows `t = <n>` from the selected step index. |
-| Control bar | Solid primary `Run` (enabled only when the document validates), outlined destructive `Cancel` (disabled while idle; opens a confirmation dialog while a run is active), a dense scrub slider over cached `snapshot.step_results`, and the monospace `t = <n>` readout. Scrub changes select an already-cached plan and never request new server frames. |
-| Diagnostics drawer | Collapsed-by-default `ui.expansion("Diagnostics", value=False)` at the bottom of the viewport. Its internal `audit.json`, `StepResultDTO`, and `Stream Log` tabs show pretty-printed contract JSON and a bounded stream log capped at 200 lines. |
+| Header (`h-12`, dark `bg-slate-900 text-slate-100`) | `ROUTA` wordmark; WebSocket status badge pairing icon + text + semantic color (`● WS Live` emerald, `▲ WS Error` red, `○ WS Offline` slate); monospace `schema v1`; monospace `run_id`; outlined `color=white` `Load JSON` and `Export` buttons. |
+| Sidebar (380px) | `Scenario`, `Nodes`, `Vehicles`, `Events` tabs above `ui.tab_panels(animated=False, keep_alive=True)`. Scenario's Structured Form opens with the `Horizon & Solver` card (`Horizon (s)`, `Step dt (s)`, `Seed`) and nests `Structured Form` / `JSON` sub-tabs, the shared validation badge/issue list, `Validate`, `Format JSON`, `Server URL` input, and `Connect`. Nodes has a `Nodes (n)` header with `Add Node`, then compact field cards; Vehicles has a `Vehicles (n)` header and cards; Events shows `Injected Events (0)` plus locked-arc and prior-assignment cards. |
+| Main workspace | 4-card `p-2.5` KPI strip (`Status` plain `RUNNING`/`IDLE`, `Objective`, `Violations`, `Step`), a flex `p-2` hero card containing only the ECharts canvas (no `aspect-square`), and the bottom control bar. The KPI `Objective` value is a `—` placeholder because `StepResultDTO` defines no objective field; `Step` shows `<index> / <max cached index>`. |
+| Control bar | `p-3` card with solid primary `Run` (`color=slate-900`, enabled only when the document validates), outlined destructive `Cancel` (`color=negative`, disabled while idle; opens a confirmation dialog while a run is active), an undecorated scrub slider over cached `snapshot.step_results`, and the monospace `t=<n>` readout. Scrub changes select an already-cached plan and never request new server frames. |
+| Diagnostics drawer | Collapsed-by-default `ui.expansion("Diagnostics (Audit / StepResultDTO / Logs)", value=False)` at the bottom of the viewport. Its internal `audit.json`, `StepResultDTO`, and `Stream Log` tabs sit on a dark `bg-slate-950 text-slate-100` panel showing pretty-printed contract JSON (`{}` placeholders) and a bounded stream log capped at 200 lines (`(empty)` when no lines exist). |
 
 ### Button Hierarchy
 
-- **Primary:** solid `bg-slate-900 text-white` — `Run` only.
-- **Secondary:** outlined `props("outline flat")` with slate border/text —
-  header `Load JSON` / `Export`, sidebar `Validate` / `Format JSON` /
-  `Connect`, all `Add ...` actions, and dialog `Keep running`.
-- **Destructive:** outlined red border/text with a `delete` or `stop` icon —
-  per-card `Remove`, `Cancel`, and dialog `Cancel run`. Destructive actions
-  that mutate or cancel state require a `ui.dialog` confirmation.
+- **Primary:** solid `props("unelevated dense color=slate-900")` plus
+  `bg-slate-900 text-white` — `Run` only.
+- **Secondary:** outlined `props("outline dense size=sm")` (header buttons use
+  `outline dense color=white`) — header `Load JSON` / `Export`, sidebar
+  `Validate` / `Format JSON` / `Connect`, all `Add ...` actions, and dialog
+  `Keep running`.
+- **Destructive:** flat negative `props("flat dense color=negative size=sm")`
+  with a `delete` or `stop` icon; control-bar `Cancel` uses
+  `props("outline dense color=negative")` — per-card `Remove`, `Cancel`, and
+  dialog `Cancel run`. Destructive actions that mutate or cancel state
+  require a `ui.dialog` confirmation.
 
 ### ISA-101, ISO 9241-110, and WCAG Notes
 
-- **Grayscale-first:** slate-50 canvas/sidebar, white cards, slate-300
-  borders, and slate-600/slate-800 text carry the layout; saturated color is
-  reserved for status and deviations.
-- **Never color alone:** connection, status, validation, and violation
-  badges always combine icon + text + semantic color (emerald for ok, amber
-  for warnings/cancelled/infeasible, red for errors/disconnected).
+- **Grayscale-first:** slate-100 workspace, slate-50 sidebar, white cards
+  with slate-200 borders (`shadow-none`), slate-500 captions, and
+  slate-600/slate-800 text carry the layout; saturated color is reserved for
+  status and deviations.
+- **Never color alone:** the connection and validation badges pair icon +
+  text + semantic color (emerald `text-emerald-700 bg-emerald-50
+  border-emerald-200`, red `text-red-700 bg-red-50 border-red-200`, slate
+  `text-slate-600 bg-slate-100 border-slate-300`).
 - **No decorative tab motion:** sidebar, Scenario sub-tab, and diagnostics
   tab panels pass `animated=False`; scoped CSS also disables panel
   transitions.
@@ -113,26 +119,29 @@ grids; short field labels keep their full contract paths in title tooltips.
 Numeric fields never silently coerce strings: empty numeric fields become
 `None` so strict validation flags them.
 
+- Horizon & Solver card: `Horizon (s)` (bound to `payload.time_horizon`),
+  UI-only `Step dt (s)` (default `60`), and `Seed` (bound to
+  `payload.solver_config.random_seed`).
 - Scenario: `run_id` (editable), `epochs` (comma-separated text parsed via
   `parse_epochs_text`), and read-only `scenario_version: "1"`.
-- Payload: `simulation_id`, `time_horizon`, `reassignment_weight`, read-only
+- Payload: `simulation_id`, `reassignment_weight`, read-only
   `contract_version: "1"`.
-- Solver config: `max_iterations`, `time_limit`, `random_seed`,
-  `mip_rel_gap`, and repeatable `(name, value)` algorithm parameters where
-  the value is a JSON-typed expression parsed by
-  `parse_parameter_value_text`.
-- Nodes tab: repeatable compact cards with `id`, `x`, `y`, `demand`,
-  `time_window.earliest`, `time_window.latest`, `service_time`, `node_kind`
-  (`ui.select(NodeKind)`), `deferral_penalty`, `is_mandatory`; each card has
-  a confirmed `Remove` and the tab ends with `Add node`.
-- Vehicles tab: repeatable cards with `id`, `capacity`, `depot_id`,
-  `max_route_duration`, `resource_min`, `resource_max`, `time_cost_rate`,
-  `time_proportional_resource_rate`; each card has a confirmed `Remove` and
-  the tab ends with `Add vehicle`.
-- Events tab: repeatable locked-arc `(from_node_id, to_node_id)` cards with
-  `ui.select` choices from current node IDs, repeatable prior-assignment
-  `(stop_id, vehicle_id)` cards, a note pointing connection status to the
-  header WS badge, and the `"Event injection not exposed"` placeholder.
+- Solver config: `max_iterations`, `time_limit`, `mip_rel_gap`, and
+  repeatable `(name, value)` algorithm parameters where the value is a
+  JSON-typed expression parsed by `parse_parameter_value_text`.
+- Nodes tab: `Nodes (n)` header with `Add Node`; repeatable compact cards
+  with `id`, `X`, `Y`, `demand`, `time_window.earliest`,
+  `time_window.latest`, `service_time`, `node_kind` (`ui.select(NodeKind)`),
+  `deferral_penalty`, `is_mandatory`; each card has a confirmed `Remove`.
+- Vehicles tab: `Vehicles (n)` header with `Add vehicle`; repeatable cards
+  with `id`, `capacity`, `depot_id`, `max_route_duration`, `resource_min`,
+  `resource_max`, `time_cost_rate`, `time_proportional_resource_rate`; each
+  card has a confirmed `Remove`.
+- Events tab: `Injected Events (0)` heading, repeatable locked-arc
+  `(from_node_id, to_node_id)` cards with `ui.select` choices from current
+  node IDs, repeatable prior-assignment `(stop_id, vehicle_id)` cards, a note
+  pointing connection status to the header WS badge, and the
+  `"Event injection not exposed"` placeholder.
 
 ## Validation Layers
 
@@ -180,11 +189,11 @@ Frame dispatch (one receiver task in the NiceGUI event loop):
 
 | Server `kind` | UI effect |
 | --- | --- |
-| `step_result` | Status KPI badge (`valid_plan` → `Valid plan`, `infeasible`, `domain_rejected`, `internal_error`, `malformed_input`), step readout, and selected `StepResultDTO` diagnostics; the hero follows the plan attached to the selected step result (route series clear when a step has no plan). |
+| `step_result` | Status KPI text (`RUNNING` while a run is active, otherwise `IDLE`), step readout, and selected `StepResultDTO` diagnostics; the hero follows the plan attached to the selected step result (route series clear when a step has no plan). |
 | `schedule_plan` | Cache a plan for playback; the scrub slider selects an already-cached plan without requesting new frames. |
 | `audit_record` | Parse `runtime.statistics`, `runtime.wall_clock_seconds`, and `reproducible.input_digest`; show latest record under `audit.json`. |
-| `validation_error` + `public_error` | Consecutive paired frames (same `correlation_id`) collapse into one entry showing the local `code` + `path` and the public `category`/`code`; violation count feeds the KPI badge. |
-| `cancelled` | Mark cancelled, show the amber cancelled status, and re-enable `Run`. |
+| `validation_error` + `public_error` | Consecutive paired frames (same `correlation_id`) collapse into one entry showing the local `code` + `path` and the public `category`/`code`; violation count feeds the KPI value (red/bold when non-zero). |
+| `cancelled` | Mark cancelled, clear the active simulation so the KPI Status returns to `IDLE`, and re-enable `Run`. |
 
 Malformed or non-conforming inbound frames produce a safe connection error
 without crashing the receiver. On disconnect the WebSocket is closed, the
@@ -218,7 +227,7 @@ Cartesian frame derived once from the scenario nodes:
 ```mermaid
 flowchart LR
     subgraph Cockpit["3-Zone Cockpit (fixed 100dvh, overflow hidden)"]
-        H["Header: ROUTA · WS badge · schema_version · run_id · Load JSON / Export"]
+        H["Header: ROUTA · WS badge · schema v1 · run_id · Load JSON / Export"]
         subgraph Sidebar["Sidebar 380px (internal scroll)"]
             F["Scenario → Structured Form<br/>Nodes / Vehicles / Events tabs"]
             J["Scenario → JSON<br/>ui.codemirror"]
@@ -226,7 +235,7 @@ flowchart LR
         end
         K["L1 KPI strip:<br/>Status · Objective · Violations · Step"]
         E["L2/L3 Hero: ui.echart<br/>fixed x/y route network"]
-        C["Control bar: Run · Cancel · scrub slider · t = n"]
+        C["Control bar: Run · Cancel · scrub slider · t=<n>"]
         D["L4 Diagnostics drawer (collapsed)<br/>audit.json · StepResultDTO · Stream Log"]
         H --> Sidebar
         Sidebar --> K --> E --> C

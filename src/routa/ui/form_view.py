@@ -18,20 +18,19 @@ from routa.ui.form_state import (
 
 _NODE_KINDS = [kind.value for kind in NodeKind]
 
-_GRID_CLASSES = "routa-field-grid grid grid-cols-2 gap-x-2 gap-y-1 w-full min-w-0"
+_GRID_CLASSES = "routa-field-grid grid grid-cols-2 gap-2 w-full min-w-0"
 _CARD_CLASSES = (
-    "w-full min-w-0 p-2 gap-1 border border-slate-300 "
-    "bg-white shadow-none rounded-md"
+    "w-full p-3 gap-2 bg-white border border-slate-200 shadow-none"
 )
 _SECTION_LABEL_CLASSES = (
-    "text-xs font-semibold uppercase tracking-wide text-slate-600"
+    "text-xs font-semibold uppercase text-slate-500 mb-2"
 )
-_SECONDARY_CLASSES = "border-slate-400 text-slate-800"
-_DESTRUCTIVE_CLASSES = "text-red-800 border-red-400"
 
 
 def build_scenario_panel(
-    document: dict[str, Any], on_change: Callable[[], None]
+    document: dict[str, Any],
+    on_change: Callable[[], None],
+    scenario_state: dict[str, Any] | None = None,
 ) -> Callable[[], None]:
     """Build the Scenario tab panel bound to ``document``.
 
@@ -41,6 +40,8 @@ def build_scenario_panel(
         Shared scenario document mapping.
     on_change : Callable[[], None]
         Callback invoked after any document mutation.
+    scenario_state : dict[str, Any] | None, optional
+        UI-only scenario state holding the solver step ``dt_s`` value.
 
     Returns
     -------
@@ -48,10 +49,28 @@ def build_scenario_panel(
         Renderer that rebuilds the panel from the current document.
     """
     container = ui.column().classes("w-full min-w-0 gap-2")
+    if scenario_state is None:
+        scenario_state = {"dt_s": 60}
 
     def render() -> None:
         container.clear()
         with container:
+            with ui.card().classes(_CARD_CLASSES):
+                ui.label("Horizon & Solver").classes(_SECTION_LABEL_CLASSES)
+                with ui.element("div").classes(_GRID_CLASSES):
+                    _build_number_input(
+                        document,
+                        "payload.time_horizon",
+                        "Horizon (s)",
+                        on_change,
+                    )
+                    _build_step_dt_input(scenario_state, on_change)
+                    _build_number_input(
+                        document,
+                        "payload.solver_config.random_seed",
+                        "Seed",
+                        on_change,
+                    )
             with ui.card().classes(_CARD_CLASSES):
                 ui.label("Scenario").classes(_SECTION_LABEL_CLASSES)
                 with ui.element("div").classes(_GRID_CLASSES):
@@ -67,12 +86,6 @@ def build_scenario_panel(
                         document,
                         "payload.simulation_id",
                         "simulation_id",
-                        on_change,
-                    )
-                    _build_number_input(
-                        document,
-                        "payload.time_horizon",
-                        "time_horizon",
                         on_change,
                     )
                     _build_number_input(
@@ -97,12 +110,6 @@ def build_scenario_panel(
                         document,
                         "payload.solver_config.time_limit",
                         "time_limit",
-                        on_change,
-                    )
-                    _build_number_input(
-                        document,
-                        "payload.solver_config.random_seed",
-                        "random_seed",
                         on_change,
                     )
                     _build_number_input(
@@ -156,15 +163,21 @@ def build_nodes_panel(
         container.clear()
         with container:
             nodes = document["payload"]["nodes"]
+            with ui.row(wrap=False).classes(
+                "w-full justify-between items-center mb-1"
+            ):
+                ui.label(f"Nodes ({len(nodes)})").classes(
+                    "text-xs font-semibold text-slate-600"
+                )
+                _secondary_button(
+                    "Add Node",
+                    lambda: _add_node(document, on_change, render),
+                    icon=None,
+                )
             if not nodes:
                 ui.label("No nodes").classes("text-xs text-slate-500")
             for index in range(len(nodes)):
                 _build_node_row(document, index, on_change, render)
-            _secondary_button(
-                "Add node",
-                lambda: _add_node(document, on_change, render),
-                icon="add",
-            )
 
     render()
     return render
@@ -193,15 +206,21 @@ def build_vehicles_panel(
         container.clear()
         with container:
             vehicles = document["payload"]["vehicles"]
+            with ui.row(wrap=False).classes(
+                "w-full justify-between items-center mb-1"
+            ):
+                ui.label(f"Vehicles ({len(vehicles)})").classes(
+                    "text-xs font-semibold text-slate-600"
+                )
+                _secondary_button(
+                    "Add vehicle",
+                    lambda: _add_vehicle(document, on_change, render),
+                    icon=None,
+                )
             if not vehicles:
                 ui.label("No vehicles").classes("text-xs text-slate-500")
             for index in range(len(vehicles)):
                 _build_vehicle_row(document, index, on_change, render)
-            _secondary_button(
-                "Add vehicle",
-                lambda: _add_vehicle(document, on_change, render),
-                icon="add",
-            )
 
     render()
     return render
@@ -229,6 +248,9 @@ def build_events_panel(
     def render() -> None:
         container.clear()
         with container:
+            ui.label("Injected Events (0)").classes(
+                "text-xs font-semibold text-slate-600"
+            )
             node_ids = [
                 get_field(document, f"payload.nodes.{index}.id")
                 for index in range(len(document["payload"]["nodes"]))
@@ -313,7 +335,7 @@ def _secondary_button(
 ) -> ui.button:
     """Build an outlined secondary button."""
     button = ui.button(text, on_click=on_click, color=None, icon=icon)
-    button.props("outline flat").classes(_SECONDARY_CLASSES)
+    button.props("outline dense size=sm")
     return button
 
 
@@ -323,9 +345,9 @@ def _destructive_button(
     *,
     icon: str = "delete",
 ) -> ui.button:
-    """Build an outlined destructive button."""
+    """Build a flat destructive button."""
     button = ui.button(text, on_click=on_click, color=None, icon=icon)
-    button.props("outline").classes(_DESTRUCTIVE_CLASSES)
+    button.props("flat dense color=negative size=sm").classes("text-xs")
     return button
 
 
@@ -398,6 +420,7 @@ def _build_int_input(
     path: str,
     label: str,
     on_change: Callable[[], None],
+    after_change: Callable[[], None] | None = None,
 ) -> Any:
     """Bind an integer-formatted text field with ``None`` on invalid text."""
     element = ui.input(label=label, value=_int_value(get_field(document, path)))
@@ -411,6 +434,8 @@ def _build_int_input(
             value = None
         set_field(document, path, value)
         on_change()
+        if after_change is not None:
+            after_change()
 
     element.on_value_change(handler)
     element.props("dense outlined")
@@ -442,6 +467,23 @@ def _build_epochs_input(
 ) -> Any:
     """Build and bind the epochs input."""
     return _bind_epochs(document, on_change)
+
+
+def _build_step_dt_input(
+    scenario_state: dict[str, Any], on_change: Callable[[], None]
+) -> Any:
+    """Build the UI-only solver step ``dt_s`` numeric input."""
+    element = ui.number(
+        label="Step dt (s)", value=scenario_state.get("dt_s", 60)
+    )
+
+    def handler(event: Any) -> None:
+        scenario_state["dt_s"] = event.value
+        on_change()
+
+    element.on_value_change(handler)
+    element.props("dense outlined")
+    return element
 
 
 def _add_node(
@@ -485,12 +527,19 @@ def _build_node_row(
     rebuild: Callable[[], None],
 ) -> None:
     """Build one compact node record card."""
-    with ui.card().classes(_CARD_CLASSES):
+    with ui.card().classes(
+        "w-full p-2.5 bg-white border border-slate-200 shadow-none"
+    ):
+        identifier = get_field(document, f"payload.nodes.{index}.id")
+        label_text = (
+            str(identifier) if identifier is not None else f"node_{index}"
+        )
+        node_id_path = f"payload.nodes.{index}.id"
         with ui.row(wrap=False).classes(
             "w-full items-center justify-between gap-1"
         ):
-            ui.label(f"Node {index}").classes(
-                "text-xs font-semibold text-slate-700"
+            node_label = ui.label(label_text).classes(
+                "text-xs font-mono font-medium"
             )
             _destructive_button(
                 "Remove",
@@ -501,15 +550,26 @@ def _build_node_row(
                     lambda: _remove_node(document, index, on_change, rebuild),
                 ),
             )
-        with ui.element("div").classes(_GRID_CLASSES):
+
+        def refresh_node_label() -> None:
+            current_id = get_field(document, node_id_path)
+            node_label.set_text(
+                str(current_id) if current_id is not None else f"node_{index}"
+            )
+
+        with ui.element("div").classes(_GRID_CLASSES + " mt-1"):
+            _build_number_input(
+                document, f"payload.nodes.{index}.x", "X", on_change
+            )
+            _build_number_input(
+                document, f"payload.nodes.{index}.y", "Y", on_change
+            )
             _build_int_input(
-                document, f"payload.nodes.{index}.id", "id", on_change
-            )
-            _build_number_input(
-                document, f"payload.nodes.{index}.x", "x", on_change
-            )
-            _build_number_input(
-                document, f"payload.nodes.{index}.y", "y", on_change
+                document,
+                node_id_path,
+                "id",
+                on_change,
+                refresh_node_label,
             )
             _build_number_input(
                 document, f"payload.nodes.{index}.demand", "demand", on_change

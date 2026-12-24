@@ -18,6 +18,7 @@ from nicegui.elements.echart.echart import EChart  # noqa: E402
 from nicegui.elements.expansion import Expansion  # noqa: E402
 from nicegui.elements.icon import Icon  # noqa: E402
 from nicegui.elements.input import Input  # noqa: E402
+from nicegui.elements.number import Number  # noqa: E402
 from nicegui.elements.slider import Slider  # noqa: E402
 from nicegui.elements.tabs import Tab  # noqa: E402
 
@@ -140,7 +141,7 @@ async def test_page_renders_cockpit_zones(user) -> None:
     assert _button(user, "Cancel")
     assert len(user.find(Slider).elements) == 1
     slider = next(iter(user.find(Slider).elements))
-    assert "dense" in slider.props
+    assert _has_class(slider, "flex-1")
 
 
 async def test_button_hierarchy(user) -> None:
@@ -148,16 +149,21 @@ async def test_button_hierarchy(user) -> None:
     await user.open("/")
 
     run = _button(user, "Run")
+    assert run.props.get("color") == "slate-900"
     assert _has_class(run, "bg-slate-900")
     assert _has_class(run, "text-white")
     assert not run.disabled
 
-    for label in ("Load JSON", "Export", "Cancel"):
+    for label in ("Load JSON", "Export"):
         button = _button(user, label)
         assert button.props.get("outline"), f"{label} must be outlined"
+        assert button.props.get("dense")
+        assert button.props.get("color") == "white"
 
     cancel = _button(user, "Cancel")
-    assert _has_class(cancel, "text-red-800")
+    assert cancel.props.get("outline")
+    assert cancel.props.get("dense")
+    assert cancel.props.get("color") == "negative"
     assert cancel.disabled
 
 
@@ -171,14 +177,16 @@ async def test_ws_badge_is_not_color_only(user) -> None:
     )
     badge_children = list(badge.descendants())
     assert any(
-        isinstance(child, Icon) and child.props.get("name") == "cloud_off"
+        isinstance(child, Icon) and child.props.get("name") == "wifi_off"
         for child in badge_children
     )
     assert any(
-        getattr(child, "text", None) == "Disconnected"
+        getattr(child, "text", None) == "○ WS Offline"
         for child in badge_children
     )
-    assert _has_class(badge, "text-red-800")
+    assert _has_class(badge, "text-slate-600")
+    assert _has_class(badge, "bg-slate-100")
+    assert _has_class(badge, "border-slate-300")
 
 
 async def test_json_editor_matches_document(user) -> None:
@@ -271,7 +279,7 @@ async def test_add_node_schedules_validation_and_refreshes_json(
     run = _button(user, "Run")
     assert not run.disabled
 
-    _click_button(user, "Add node")
+    _click_button(user, "Add Node")
     await _wait_until(lambda: run.disabled, timeout=1.0)
 
     user.find(marker="view-tab-json").click()
@@ -319,3 +327,135 @@ def test_step_scrub_follow_toggle() -> None:
     assert holder["follow_latest_step"] is False
     page_module._on_step_change(holder, SimpleNamespace(value=2))
     assert holder["follow_latest_step"] is True
+
+
+async def test_cockpit_matches_reference_layout_and_colors(user) -> None:
+    """The HMI mirrors the reference cockpit zones, labels, and color tokens."""
+    await user.open("/")
+    elements = _descendants(user)
+
+    header = next(
+        element
+        for element in elements
+        if _has_class(element, "routa-header")
+    )
+    for class_name in (
+        "h-12",
+        "px-4",
+        "bg-slate-900",
+        "text-slate-100",
+        "border-b",
+        "border-slate-800",
+    ):
+        assert _has_class(header, class_name)
+
+    texts = {
+        getattr(element, "text", None)
+        for element in elements
+        if isinstance(getattr(element, "text", None), str)
+    }
+    for expected in (
+        "ROUTA",
+        "Horizon & Solver",
+        "Nodes (3)",
+        "Vehicles (1)",
+        "Injected Events (0)",
+        "Status",
+        "Objective",
+        "Violations",
+        "Step",
+    ):
+        assert expected in texts
+
+    number_labels = {
+        element.props.get("label")
+        for element in user.find(Number).elements
+    }
+    assert {"Horizon (s)", "Step dt (s)", "Seed"} <= number_labels
+
+    add_node = _button(user, "Add Node")
+    assert add_node.props.get("outline")
+
+    kpi_card = next(
+        element
+        for element in elements
+        if _has_class(element, "routa-kpi-card")
+    )
+    for class_name in (
+        "p-2.5",
+        "bg-white",
+        "border",
+        "border-slate-200",
+        "shadow-none",
+    ):
+        assert _has_class(kpi_card, class_name)
+
+    diagnostic_panel = next(
+        element
+        for element in elements
+        if _has_class(element, "bg-slate-950")
+    )
+    assert _has_class(diagnostic_panel, "text-slate-100")
+    assert _has_class(diagnostic_panel, "h-44")
+
+    assert _button(user, "Run").props.get("color") == "slate-900"
+    assert _button(user, "Cancel").props.get("color") == "negative"
+
+
+async def test_ws_badge_follows_reference_status_tokens(
+    user, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The header badge maps live, error, and disconnected to reference tokens."""
+    await user.open("/")
+
+    class _StatusWsClient:
+        """Fake client exposing mutable connection snapshot state."""
+
+        def __init__(self, url: str) -> None:
+            self.url = url
+            self.snapshot = ClientSnapshot()
+
+        async def connect(self) -> None:
+            self.snapshot.handshake = SimpleNamespace(
+                contract_version="1", supported_commands=()
+            )
+
+    created: list[_StatusWsClient] = []
+
+    def factory(url: str) -> _StatusWsClient:
+        client = _StatusWsClient(url)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(page_module, "WsClient", factory)
+
+    def badge() -> Any:
+        return next(
+            element
+            for element in _descendants(user)
+            if _has_class(element, "routa-ws-badge")
+        )
+
+    def has_badge_state(text: str, icon_name: str, tone_class: str) -> bool:
+        current = badge()
+        children = list(current.descendants())
+        return (
+            any(getattr(child, "text", None) == text for child in children)
+            and any(
+                isinstance(child, Icon) and child.props.get("name") == icon_name
+                for child in children
+            )
+            and _has_class(current, tone_class)
+        )
+
+    _click_button(user, "Connect")
+    await _wait_until(lambda: has_badge_state("● WS Live", "wifi", "text-emerald-700"))
+
+    created[0].snapshot.connection_error = "boom"
+    await _wait_until(lambda: has_badge_state("▲ WS Error", "error", "text-red-700"))
+
+    created[0].snapshot.connection_error = None
+    created[0].snapshot.disconnected = True
+    await _wait_until(
+        lambda: has_badge_state("○ WS Offline", "wifi_off", "text-slate-600")
+    )

@@ -90,6 +90,8 @@ def test_route_chart_options_fixed_axes() -> None:
     assert options["xAxis"]["max"] == bounds.max_x
     assert options["yAxis"]["min"] == bounds.min_y
     assert options["yAxis"]["max"] == bounds.max_y
+    assert options["animation"] is False
+    assert options["grid"] == {"left": 40, "right": 20, "top": 24, "bottom": 32}
     assert options["tooltip"] == {"trigger": "item"}
     assert options["legend"] == {"show": True}
 
