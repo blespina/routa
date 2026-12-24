@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -51,17 +52,54 @@ PHASE_TIMING_KEYS: Tuple[str, ...] = (
     "greedy_time_s",
     "exact_time_s",
 )
+
+
+class Outcome(str, Enum):
+    """Diagnostic outcome taxonomy for one benchmark run.
+
+    Values are lowercase snake_case labels so that Markdown, JSON, and CSV
+    artifacts remain stable and readable.
+    """
+
+    PROVEN_OPTIMAL = "proven_optimal"
+    TIME_LIMIT_INCUMBENT = "time_limit_incumbent"
+    HEURISTIC_FEASIBLE = "heuristic_feasible"
+    WATCHDOG_TIMEOUT = "watchdog_timeout"
+    PROVEN_INFEASIBLE = "proven_infeasible"
+    HEURISTIC_INFEASIBLE = "heuristic_infeasible"
+    INVALID_EXTRACTION = "invalid_extraction"
+    SOLVER_ERROR = "solver_error"
+    TIME_LIMIT_NO_INCUMBENT = "time_limit_no_incumbent"
+
+    @classmethod
+    def _missing_(cls, value: object) -> "Outcome | None":
+        """Map legacy or enum-name strings to their canonical member."""
+        if isinstance(value, str):
+            if value == "invalid_solution":
+                return cls.INVALID_EXTRACTION
+            try:
+                return cls[value.upper()]
+            except KeyError:
+                return None
+        return None
+
+    def __str__(self) -> str:
+        """Return the lowercase snake_case outcome label."""
+        return self.value
+
+
 OUTCOMES: Tuple[str, ...] = (
-    "proven_optimal",
-    "time_limit_incumbent",
-    "heuristic_feasible",
-    "proven_infeasible",
-    "time_limit_no_incumbent",
-    "invalid_solution",
-    "watchdog_timeout",
-    "solver_error",
-    "heuristic_infeasible",
+    Outcome.PROVEN_OPTIMAL.value,
+    Outcome.TIME_LIMIT_INCUMBENT.value,
+    Outcome.HEURISTIC_FEASIBLE.value,
+    Outcome.PROVEN_INFEASIBLE.value,
+    Outcome.TIME_LIMIT_NO_INCUMBENT.value,
+    Outcome.INVALID_EXTRACTION.value,
+    Outcome.WATCHDOG_TIMEOUT.value,
+    Outcome.SOLVER_ERROR.value,
+    Outcome.HEURISTIC_INFEASIBLE.value,
 )
+
 _CHILD_MARKER = "__ROUTA_BENCHMARK_RESULT__:"
 
 
@@ -131,9 +169,10 @@ class BenchmarkRecord(BaseModel):
     mip_rel_gap: float
     repeat: int
     status: str
-    outcome: str = ""
+    outcome: Outcome = Outcome.HEURISTIC_FEASIBLE
     feasible: bool
     invalid_solution: bool = False
+    extraction_invalid: bool = False
     objective: Optional[float] = None
     deferral_cost: Optional[float] = None
     travel_cost: Optional[float] = None
@@ -154,10 +193,22 @@ class BenchmarkRecord(BaseModel):
     solution_digest: Optional[str] = None
     error: Optional[str] = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_empty_outcome(cls, data: Any) -> Any:
+        """Treat legacy empty/None outcomes as missing for reclassification."""
+        if isinstance(data, dict) and data.get("outcome") in (None, ""):
+            cleaned = dict(data)
+            cleaned.pop("outcome", None)
+            return cleaned
+        return data
+
     @model_validator(mode="after")
     def _populate_outcome(self) -> "BenchmarkRecord":
         """Populate a missing outcome from status and solver diagnostics."""
-        if not self.outcome:
+        if self.extraction_invalid and not self.invalid_solution:
+            self.invalid_solution = True
+        if "outcome" not in self.model_fields_set:
             self.outcome = classify_outcome(self)
         return self
 
@@ -196,6 +247,7 @@ class SummaryRecord(BaseModel):
     outcome_heuristic_feasible_count: int = 0
     outcome_proven_infeasible_count: int = 0
     outcome_time_limit_no_incumbent_count: int = 0
+    outcome_invalid_extraction_count: int = 0
     outcome_invalid_solution_count: int = 0
     outcome_watchdog_timeout_count: int = 0
     outcome_solver_error_count: int = 0
@@ -335,6 +387,40 @@ def _extract_int_stat(
     return None
 
 
+def _optional_float(value: Any) -> Optional[float]:
+    """Return a finite float from a raw payload value or ``None``."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        numeric = float(value)
+    elif isinstance(value, str):
+        try:
+            numeric = float(value)
+        except ValueError:
+            return None
+    else:
+        return None
+    return numeric if math.isfinite(numeric) else None
+
+
+def _optional_int(value: Any) -> Optional[int]:
+    """Return an integer from a raw payload value or ``None``."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) and value.is_integer() else None
+    if isinstance(value, str):
+        try:
+            numeric = float(value)
+        except ValueError:
+            return None
+        if math.isfinite(numeric) and numeric.is_integer():
+            return int(numeric)
+    return None
+
+
 def _extract_solver_diagnostics(solution: RoutingSolution) -> Dict[str, Any]:
     """Extract benchmark diagnostics from solver algorithm statistics."""
     return {
@@ -389,6 +475,7 @@ def _child_result_for_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
             "phase_timings": phase_timings,
             "termination_condition": termination_condition,
             "mip_gap": mip_gap,
+            "extraction_invalid": extraction_invalid,
             **diagnostics,
             "error": f"validation failed: {type(exc).__name__}: {exc}",
         }
@@ -405,6 +492,7 @@ def _child_result_for_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
             "status": "infeasible",
             "feasible": False,
             "invalid_solution": invalid_solution,
+            "extraction_invalid": extraction_invalid,
             "wall_clock_s": wall_clock_s,
             "computation_time_s": computation_time_s,
             "phase_timings": phase_timings,
@@ -428,6 +516,7 @@ def _child_result_for_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
         "phase_timings": phase_timings,
         "termination_condition": termination_condition,
         "mip_gap": mip_gap,
+        "extraction_invalid": extraction_invalid,
         **diagnostics,
         "solution_digest": solution_digest(solution),
     }
@@ -507,13 +596,16 @@ def _record_from_child_payload(
     status = str(payload.get("status", "error"))
     if status not in {"ok", "infeasible", "timeout", "error"}:
         status = "error"
+    extraction_invalid = bool(payload.get("extraction_invalid", False))
+    invalid_solution = (
+        bool(payload.get("invalid_solution", False)) or extraction_invalid
+    )
+    if status == "ok" and (extraction_invalid or invalid_solution):
+        status = "infeasible"
     feasible = bool(payload.get("feasible", False)) and status == "ok"
-    mip_gap = payload.get("mip_gap")
-    if isinstance(mip_gap, (int, float)) and not isinstance(mip_gap, bool):
-        numeric_gap = float(mip_gap)
-        mip_gap = numeric_gap if math.isfinite(numeric_gap) else None
-    else:
-        mip_gap = None
+    mip_gap = _optional_float(payload.get("mip_gap"))
+    mip_dual_bound = _optional_float(payload.get("mip_dual_bound"))
+    mip_node_count = _optional_int(payload.get("mip_node_count"))
     return BenchmarkRecord(
         instance_id=descriptor.instance_id,
         family=descriptor.family,
@@ -528,7 +620,8 @@ def _record_from_child_payload(
         repeat=int(repeat),
         status=status,
         feasible=feasible,
-        invalid_solution=bool(payload.get("invalid_solution", False)),
+        invalid_solution=invalid_solution,
+        extraction_invalid=extraction_invalid,
         objective=payload.get("objective") if status == "ok" else None,
         deferral_cost=payload.get("deferral_cost") if status == "ok" else None,
         travel_cost=payload.get("travel_cost") if status == "ok" else None,
@@ -544,8 +637,8 @@ def _record_from_child_payload(
         warm_start_used=payload.get("warm_start_used"),
         fallback_to_greedy=payload.get("fallback_to_greedy"),
         greedy_feasible=payload.get("greedy_feasible"),
-        mip_dual_bound=payload.get("mip_dual_bound"),
-        mip_node_count=payload.get("mip_node_count"),
+        mip_dual_bound=mip_dual_bound,
+        mip_node_count=mip_node_count,
         instance_digest=descriptor.instance_digest,
         solution_digest=payload.get("solution_digest"),
         error=payload.get("error"),
@@ -660,7 +753,7 @@ def _is_proven_optimal(record: BenchmarkRecord) -> bool:
     return False
 
 
-def classify_outcome(record: BenchmarkRecord) -> str:
+def classify_outcome(record: BenchmarkRecord) -> Outcome:
     """Derive the diagnostic outcome category for a benchmark record.
 
     Parameters
@@ -670,35 +763,33 @@ def classify_outcome(record: BenchmarkRecord) -> str:
 
     Returns
     -------
-    str
+    Outcome
         Outcome label distinguishing optimal proofs, incumbents, infeasible
         heuristics, timeouts, invalid extractions, and solver errors.
     """
     if record.status == "timeout":
-        return "watchdog_timeout"
+        return Outcome.WATCHDOG_TIMEOUT
     if record.status == "error":
-        return "solver_error"
+        return Outcome.SOLVER_ERROR
     term = (record.termination_condition or "").lower()
     is_time_limited = "time" in term or "limit" in term
     if record.status == "infeasible":
-        if record.invalid_solution:
-            return "invalid_solution"
-        if "infeasible" in term and not is_time_limited:
-            return "proven_infeasible"
+        if record.invalid_solution or record.extraction_invalid:
+            return Outcome.INVALID_EXTRACTION
         if is_time_limited:
-            return "time_limit_no_incumbent"
-        if "optimal" in term and "infeasible" not in term:
-            return "invalid_solution"
-        return "heuristic_infeasible"
+            return Outcome.TIME_LIMIT_NO_INCUMBENT
+        if "infeasible" in term or "optimal" in term:
+            return Outcome.PROVEN_INFEASIBLE
+        return Outcome.HEURISTIC_INFEASIBLE
     if record.status == "ok":
-        if record.invalid_solution:
-            return "invalid_solution"
+        if record.invalid_solution or record.extraction_invalid:
+            return Outcome.INVALID_EXTRACTION
         if _is_proven_optimal(record):
-            return "proven_optimal"
+            return Outcome.PROVEN_OPTIMAL
         if is_time_limited or record.mip_gap is not None:
-            return "time_limit_incumbent"
-        return "heuristic_feasible"
-    return "solver_error"
+            return Outcome.TIME_LIMIT_INCUMBENT
+        return Outcome.HEURISTIC_FEASIBLE
+    return Outcome.SOLVER_ERROR
 
 
 def _is_saturated(record: BenchmarkRecord) -> bool:
@@ -713,9 +804,10 @@ def _is_saturated(record: BenchmarkRecord) -> bool:
 def compute_gaps(records: Sequence[BenchmarkRecord]) -> List[BenchmarkRecord]:
     """Populate optimal and best-feasible gaps on benchmark records.
 
-    ``gap_to_optimal_pct`` intentionally remains ``None`` for time-limited
-    incumbents because no proven optimal reference exists for them; use
-    ``gap_to_best_pct`` and the per-run ``mip_gap`` diagnostics instead.
+    ``gap_to_optimal_pct`` is populated only for proven-optimal runs. It
+    intentionally remains ``None`` for time-limited incumbents and heuristic
+    results; use ``gap_to_best_pct`` and the per-run ``mip_gap`` diagnostics
+    instead.
 
     Parameters
     ----------
@@ -742,9 +834,12 @@ def compute_gaps(records: Sequence[BenchmarkRecord]) -> List[BenchmarkRecord]:
 
     for record in records:
         if record.status == "ok" and record.objective is not None:
-            record.gap_to_optimal_pct = gap_to_optimal_pct(
-                record.objective, optimal_by_instance.get(record.instance_id)
-            )
+            if _is_proven_optimal(record):
+                record.gap_to_optimal_pct = gap_to_optimal_pct(
+                    record.objective, optimal_by_instance.get(record.instance_id)
+                )
+            else:
+                record.gap_to_optimal_pct = None
             record.gap_to_best_pct = gap_to_best_pct(
                 record.objective, best_by_instance.get(record.instance_id)
             )
@@ -862,7 +957,10 @@ def aggregate_summary(
         }
         for record in group:
             outcome = record.outcome or classify_outcome(record)
-            outcome_counts[outcome] = outcome_counts.get(outcome, 0) + 1
+            outcome_label = str(outcome)
+            if outcome_label == "invalid_solution":
+                outcome_label = Outcome.INVALID_EXTRACTION.value
+            outcome_counts[outcome_label] = outcome_counts.get(outcome_label, 0) + 1
         saturated_records = [record for record in group if _is_saturated(record)]
         total_wall_time = sum(wall_times)
         saturated_time = sum(
@@ -875,6 +973,9 @@ def aggregate_summary(
             f"outcome_{outcome}_count": outcome_counts.get(outcome, 0)
             for outcome in OUTCOMES
         }
+        outcome_fields["outcome_invalid_solution_count"] = outcome_counts.get(
+            Outcome.INVALID_EXTRACTION.value, 0
+        )
         summary.append(
             SummaryRecord(
                 instance_id=instance_id,
@@ -1255,12 +1356,30 @@ def render_markdown_report(report: BenchmarkReport) -> str:
     lines.append("")
     lines.append("## Summary")
     lines.append("")
-    lines.append(
-        "| Instance | Family | Solver | Variant | Limit (s) | Feasible | "
-        "Best obj | Median obj | Gap opt (%) | Gap best (%) | Median wall (s) | "
-        "p95 wall (s) | termination_condition | mip_gap | Timeouts | Errors |"
-    )
-    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    summary_columns = [
+        "Instance",
+        "Family",
+        "Solver",
+        "Variant",
+        "Limit (s)",
+        "Feasible",
+        "Best obj",
+        "Median obj",
+        "Gap opt (%)",
+        "Gap best (%)",
+        "Median wall (s)",
+        "p95 wall (s)",
+        "termination_condition",
+        "mip_gap",
+        "mip_dual_bound",
+        "mip_node_count",
+        "Saturated",
+        "Sat. time share",
+        "Timeouts",
+        "Errors",
+    ]
+    lines.append("| " + " | ".join(summary_columns) + " |")
+    lines.append("| " + " | ".join("---" for _ in summary_columns) + " |")
     for item in report.summary:
         lines.append(
             "| "
@@ -1280,6 +1399,10 @@ def render_markdown_report(report: BenchmarkReport) -> str:
                     _format_float(item.p95_wall_clock_s, 4),
                     item.termination_condition or "-",
                     _format_float(item.median_mip_gap, 4),
+                    _format_float(item.median_mip_dual_bound, 4),
+                    _format_float(item.median_mip_node_count, 2),
+                    str(item.saturated_count),
+                    _format_float(item.saturated_time_share, 4),
                     str(item.timeout_count),
                     str(item.error_count),
                 ]
@@ -1287,12 +1410,29 @@ def render_markdown_report(report: BenchmarkReport) -> str:
             + " |"
         )
     lines.append("")
+
+    outcome_totals: Dict[str, int] = {outcome: 0 for outcome in OUTCOMES}
+    for record in report.records:
+        outcome_label = str(record.outcome or classify_outcome(record))
+        if outcome_label == "invalid_solution":
+            outcome_label = Outcome.INVALID_EXTRACTION.value
+        outcome_totals[outcome_label] = outcome_totals.get(outcome_label, 0) + 1
+    lines.append("## Diagnostics Summary")
+    lines.append("")
+    lines.append("| Outcome | Count |")
+    lines.append("| --- | --- |")
+    for outcome in OUTCOMES:
+        lines.append(f"| {outcome} | {outcome_totals.get(outcome, 0)} |")
+    lines.append("")
+
     lines.append("## Outcomes by family")
     lines.append("")
     outcomes_by_family: Dict[str, Dict[str, int]] = {}
     for record in report.records:
         family_counts = outcomes_by_family.setdefault(record.family, {})
-        outcome = record.outcome or classify_outcome(record)
+        outcome = str(record.outcome or classify_outcome(record))
+        if outcome == "invalid_solution":
+            outcome = Outcome.INVALID_EXTRACTION.value
         family_counts[outcome] = family_counts.get(outcome, 0) + 1
     lines.append("| Family | " + " | ".join(OUTCOMES) + " |")
     lines.append("| --- | " + " | ".join("---" for _ in OUTCOMES) + " |")
@@ -1306,7 +1446,7 @@ def render_markdown_report(report: BenchmarkReport) -> str:
             + " |"
         )
     lines.append("")
-    lines.append("## Runtime saturation")
+    lines.append("## Performance Saturation")
     lines.append("")
     total_runs = len(report.records)
     saturated_records = [
@@ -1321,6 +1461,43 @@ def render_markdown_report(report: BenchmarkReport) -> str:
     saturated_share = (
         saturated_wall_time / total_wall_time if total_wall_time > 0 else 0.0
     )
+    lines.append(
+        "Runtime saturation is visualized per family below; a run is saturated "
+        "when its wall clock reaches the time limit or the watchdog fires."
+    )
+    lines.append("")
+    family_runs: Dict[str, int] = {}
+    family_saturated: Dict[str, int] = {}
+    family_total_wall: Dict[str, float] = {}
+    family_saturated_wall: Dict[str, float] = {}
+    for record in report.records:
+        family = record.family
+        family_runs[family] = family_runs.get(family, 0) + 1
+        family_total_wall[family] = family_total_wall.get(family, 0.0) + float(
+            record.wall_clock_s
+        )
+        if _is_saturated(record):
+            family_saturated[family] = family_saturated.get(family, 0) + 1
+            family_saturated_wall[family] = family_saturated_wall.get(
+                family, 0.0
+            ) + float(record.wall_clock_s)
+    lines.append("| Family | Saturated runs | Wall share | Saturation |")
+    lines.append("| --- | --- | --- | --- |")
+    for family in sorted(family_runs):
+        runs = family_runs[family]
+        saturated_count = family_saturated.get(family, 0)
+        wall_time = family_total_wall.get(family, 0.0)
+        share = (
+            family_saturated_wall.get(family, 0.0) / wall_time
+            if wall_time > 0
+            else 0.0
+        )
+        bar = "#" * min(20, max(0, int(round(share * 20))))
+        lines.append(
+            f"| {family} | {saturated_count} / {runs} | "
+            f"{_format_float(share, 4)} | {bar or '-'} |"
+        )
+    lines.append("")
     lines.append(
         f"- Saturated runs: {len(saturated_records)} / {total_runs}"
     )

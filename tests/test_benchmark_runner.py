@@ -10,6 +10,8 @@ from routa.benchmark import runner as benchmark_runner
 from routa.benchmark.instances import FAMILIES, generate_instance
 from routa.benchmark.runner import (
     BenchmarkConfig,
+    BenchmarkRecord,
+    Outcome,
     SolveTimeoutError,
     _child_result_for_spec,
     aggregate_summary,
@@ -149,7 +151,7 @@ def test_run_benchmark_aggregates_and_computes_gaps() -> None:
     assert greedy_summary.feasible_rate == pytest.approx(0.5)
     assert greedy_summary.timeout_count == 1
     assert greedy_summary.best_objective == pytest.approx(12.0)
-    assert greedy_summary.median_gap_to_optimal_pct == pytest.approx(20.0)
+    assert greedy_summary.median_gap_to_optimal_pct is None
     assert greedy_summary.median_gap_to_best_pct == pytest.approx(20.0)
 
     exact_summary = [
@@ -216,6 +218,10 @@ def test_outputs_roundtrip_json_csv_markdown(tmp_path) -> None:
         rows = list(csv.DictReader(handle))
     assert len(rows) == 1
     assert rows[0]["status"] == "ok"
+    assert rows[0]["outcome"] == "proven_optimal"
+    assert rows[0]["extraction_invalid"] == "false"
+    assert "mip_node_count" in rows[0]
+    assert "mip_dual_bound" in rows[0]
     assert json.loads(rows[0]["features"])
     assert json.loads(rows[0]["phase_timings"])["highs_solve_s"] == pytest.approx(0.02)
 
@@ -228,6 +234,9 @@ def test_outputs_roundtrip_json_csv_markdown(tmp_path) -> None:
     markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
     assert "# Routa Solver Benchmark Report" in markdown
     assert "exact" in markdown
+    assert "Diagnostics Summary" in markdown
+    assert "Performance Saturation" in markdown
+    assert "mip_node_count" in markdown
 
 
 def test_cli_run_from_args_writes_artifacts(tmp_path) -> None:
@@ -363,7 +372,24 @@ def test_suite_resolution_rules() -> None:
                 "termination_condition": "optimal",
                 "invalid_solution": True,
             },
-            "invalid_solution",
+            "invalid_extraction",
+        ),
+        (
+            {
+                "status": "infeasible",
+                "feasible": False,
+                "termination_condition": "optimal",
+                "extraction_invalid": True,
+            },
+            "invalid_extraction",
+        ),
+        (
+            {
+                "status": "infeasible",
+                "feasible": False,
+                "termination_condition": "optimal",
+            },
+            "proven_infeasible",
         ),
         (
             {
@@ -399,7 +425,93 @@ def test_outcome_classification_taxonomy(payload, expected_outcome) -> None:
         time_limit_s=1.0,
         executor=lambda request, timeout: dict(payload),
     )
+    assert isinstance(record.outcome, Outcome)
+    assert record.outcome is Outcome(expected_outcome)
     assert record.outcome == expected_outcome
+
+
+def test_outcome_enum_accepts_legacy_labels_and_missing_values() -> None:
+    """Legacy empty/None/name outcomes resolve to canonical enum members."""
+    descriptor = generate_instance("smoke", 101)
+    base = solve_one(
+        descriptor,
+        variant="exact",
+        time_limit_s=1.0,
+        executor=lambda request, timeout: _ok_payload(10.0, optimal=True),
+    ).model_dump(mode="json")
+
+    for legacy in ("", None):
+        record = BenchmarkRecord.model_validate({**base, "outcome": legacy})
+        assert record.outcome is Outcome.PROVEN_OPTIMAL
+
+    legacy_label = BenchmarkRecord.model_validate(
+        {**base, "outcome": "invalid_solution"}
+    )
+    assert legacy_label.outcome is Outcome.INVALID_EXTRACTION
+
+    enum_name = BenchmarkRecord.model_validate(
+        {**base, "outcome": "PROVEN_OPTIMAL"}
+    )
+    assert enum_name.outcome is Outcome.PROVEN_OPTIMAL
+
+
+def test_ok_payload_with_invalid_extraction_is_reclassified() -> None:
+    """An ok payload flagged extraction_invalid becomes an infeasible record."""
+    descriptor = generate_instance("smoke", 101)
+    record = solve_one(
+        descriptor,
+        variant="exact",
+        time_limit_s=1.0,
+        executor=lambda request, timeout: {
+            "status": "ok",
+            "feasible": True,
+            "objective": 10.0,
+            "wall_clock_s": 0.05,
+            "termination_condition": "optimal",
+            "extraction_invalid": True,
+        },
+    )
+    assert record.status == "infeasible"
+    assert record.feasible is False
+    assert record.objective is None
+    assert record.extraction_invalid is True
+    assert record.invalid_solution is True
+    assert record.outcome is Outcome.INVALID_EXTRACTION
+
+    base = solve_one(
+        descriptor,
+        variant="exact",
+        time_limit_s=1.0,
+        executor=lambda request, timeout: _ok_payload(10.0, optimal=True),
+    ).model_dump(mode="json")
+    base.pop("outcome")
+    direct = BenchmarkRecord.model_validate({**base, "extraction_invalid": True})
+    assert direct.invalid_solution is True
+    assert direct.outcome is Outcome.INVALID_EXTRACTION
+
+
+def test_payload_diagnostic_string_values_are_parsed() -> None:
+    """Numeric string diagnostics are coerced and finite-checked."""
+    descriptor = generate_instance("smoke", 101)
+    record = solve_one(
+        descriptor,
+        variant="exact",
+        time_limit_s=1.0,
+        executor=lambda request, timeout: {
+            "status": "ok",
+            "feasible": True,
+            "objective": 10.0,
+            "wall_clock_s": 0.05,
+            "termination_condition": "maxTimeLimit",
+            "mip_gap": "0.2",
+            "mip_dual_bound": "9.5",
+            "mip_node_count": "12.0",
+        },
+    )
+    assert record.mip_gap == pytest.approx(0.2)
+    assert record.mip_dual_bound == pytest.approx(9.5)
+    assert record.mip_node_count == 12
+    assert record.outcome is Outcome.TIME_LIMIT_INCUMBENT
 
 
 def test_non_ok_records_preserve_diagnostics_and_render_them(tmp_path) -> None:
@@ -441,6 +553,8 @@ def test_non_ok_records_preserve_diagnostics_and_render_them(tmp_path) -> None:
     assert "0.1432" in markdown
     assert "time_limit_no_incumbent" in markdown
     assert "Runtime saturation" in markdown
+    assert "Performance Saturation" in markdown
+    assert "Diagnostics Summary" in markdown
 
 
 def test_aggregate_summary_outcomes_and_saturation() -> None:
@@ -562,9 +676,11 @@ def test_child_payload_persists_algorithm_stats_diagnostics(
     assert record.greedy_feasible is False
     assert record.mip_dual_bound == pytest.approx(9.5)
     assert record.mip_node_count == 12
+    assert payload["extraction_invalid"] is False
     summary = aggregate_summary([record])[0]
     assert summary.median_mip_dual_bound == pytest.approx(9.5)
     assert summary.median_mip_node_count == pytest.approx(12.0)
+    assert summary.outcome_time_limit_incumbent_count == 1
 
 
 def test_real_subprocess_exact_warm_reports_warm_start() -> None:

@@ -23,9 +23,9 @@ written under `--out` (default `benchmark_runs/latest`), which is gitignored:
 | File | Content |
 | --- | --- |
 | `benchmark.json` | Environment versions, config, suite manifest, raw records, aggregated summary, and total runtime. |
-| `results.csv` | One row per solver run with all raw record fields. |
+| `results.csv` | One row per solver run with all raw record fields, including `outcome` and solver diagnostics (`extraction_invalid`, `mip_dual_bound`, `mip_node_count`). |
 | `summary.csv` | Aggregated metrics per instance, solver, variant, and time limit. |
-| `report.md` | Human-readable comparison tables and raw status counts. |
+| `report.md` | Human-readable comparison tables, diagnostics summary, outcome tables, performance saturation visualization, and raw status counts. |
 
 `--format` accepts `json`, `csv`, `markdown`, `both`, or `all`; `both` and
 `all` write all four artifacts.
@@ -81,12 +81,15 @@ shared objective helper. Record fields include:
 - `status`: backward-compatible coarse status in `ok`, `infeasible`, `timeout`,
   or `error`. Non-`ok` runs are counted separately and never imputed as
   objective `0`.
-- `outcome`: diagnostic classification derived from `status`,
-  `termination_condition`, `mip_gap`, `invalid_solution`, and solver errors.
+- `outcome`: diagnostic `Outcome` enum classification derived from `status`,
+  `termination_condition`, `mip_gap`, `extraction_invalid` /
+  `invalid_solution`, solver variant, and solver errors. It is serialized as a
+  lowercase snake_case string in JSON and CSV artifacts.
 - `objective`, `deferral_cost`, `travel_cost`, `reassignment_cost`.
-- `gap_to_optimal_pct`: gap to a HiGHS proven optimal objective when available.
-  It intentionally remains blank for time-limited incumbents because no proven
-  optimum exists for them; use per-run `mip_gap` and `gap_to_best_pct` instead.
+- `gap_to_optimal_pct`: populated only for runs classified as `proven_optimal`,
+  using the HiGHS proven optimal objective. Time-limited incumbents and
+  heuristic runs leave it blank because no proven optimum exists for them; use
+  per-run `mip_gap`, `gap_to_best_pct`, and `termination_condition` instead.
 - `gap_to_best_pct`: gap to the best feasible objective across variants,
   including when exact runs hit their time limit without an optimality proof.
 - `wall_clock_s`, `computation_time_s`, and `phase_timings` such as
@@ -100,6 +103,10 @@ shared objective helper. Record fields include:
 
 ### Status vs. outcome semantics
 
+The `outcome` field is an `Outcome` enum member serialized as a lowercase
+snake_case string. Each member combines coarse `status`, solver termination,
+MIP diagnostics, extraction validity, and solver variant:
+
 | `outcome` | `status` | Meaning |
 | --- | --- | --- |
 | `proven_optimal` | `ok` | Feasible solution with HiGHS optimal termination or a proven MIP gap within tolerance. |
@@ -107,7 +114,7 @@ shared objective helper. Record fields include:
 | `heuristic_feasible` | `ok` | Feasible result with no MILP termination diagnostics (for example greedy or a pipeline greedy fallback). |
 | `proven_infeasible` | `infeasible` | HiGHS proved the MILP infeasible. |
 | `time_limit_no_incumbent` | `infeasible` | Solver stopped at its time limit before finding a feasible incumbent. |
-| `invalid_solution` | `infeasible` | Solver returned an incumbent whose route extraction or independent validation failed (for example dropped subtour arcs). |
+| `invalid_extraction` | `infeasible` | Solver returned an incumbent whose route extraction failed (`extraction_invalid`) or independent validation failed (for example dropped subtour arcs); `invalid_solution` mirrors this legacy flag. |
 | `watchdog_timeout` | `timeout` | Child process exceeded `time_limit + grace` and was killed. |
 | `solver_error` | `error` | Child exception or validation failure. |
 | `heuristic_infeasible` | `infeasible` | Constructive heuristic could not cover mandatory customers. |
@@ -116,12 +123,16 @@ Summary rows report feasible rate, best/median/mean/std objective, median/p95/ma
 wall time, median gaps, timeout/error/infeasible counts, outcome counts
 (`outcome_<name>_count`), median MIP diagnostics (`median_mip_gap`,
 `median_mip_dual_bound`, `median_mip_node_count`), median warm-start/fallback
-flags, and wall-time saturation metrics. A run is saturated when it consumes its
+flags, and wall-time saturation metrics. A run is saturated when it reaches its
 wall-time budget (`wall_clock_s >= time_limit_s`) or is killed by the watchdog;
-`saturated_count` and `saturated_time_share` measure how much of a group's wall
-time is spent in such runs. The Markdown report renders `termination_condition`
-and `mip_gap` columns, an "Outcomes by family" table, and a "Runtime saturation"
-section in addition to the existing summary table and raw status counts.
+`saturated_count` and `saturated_time_share` measure how many runs saturated and
+how much of a group's wall time is spent in such runs. The Markdown report
+renders `termination_condition`, `mip_gap`, `mip_dual_bound`, and
+`mip_node_count` columns, a "Diagnostics Summary" table mapping outcomes to
+counts, an "Outcomes by family" table, and a "Performance Saturation" section
+visualizing runtime saturation per family in addition to the summary table and
+raw status counts. `outcome_invalid_solution_count` is retained as a legacy
+alias mirroring `outcome_invalid_extraction_count`.
 
 ## Measurement Protocol
 
@@ -132,13 +143,16 @@ flowchart TD
     C --> D[Spawn child solve process]
     D --> E[Time only solve inside child]
     E --> F{Watchdog expired?}
-    F -- Yes --> G[Kill process group and record watchdog_timeout]
+    F -- Yes --> G[Kill process group and record WATCHDOG_TIMEOUT]
     G --> L[Write raw and aggregated artifacts]
     F -- No --> H[Verify feasibility, extraction, and objective]
-    H --> I{Feasible and extraction valid?}
-    I -- No --> J[Classify invalid_solution, proven_infeasible, time_limit_no_incumbent, or heuristic_infeasible]
-    I -- Yes --> K[Classify proven_optimal, time_limit_incumbent, or heuristic_feasible]
-    J --> L
+    H --> I{Extraction valid?}
+    I -- No --> J1[Classify INVALID_EXTRACTION]
+    I -- Yes --> J2{Feasible solution?}
+    J2 -- No --> J3[Classify PROVEN_INFEASIBLE, TIME_LIMIT_NO_INCUMBENT, or HEURISTIC_INFEASIBLE]
+    J2 -- Yes --> K[Classify PROVEN_OPTIMAL, TIME_LIMIT_INCUMBENT, or HEURISTIC_FEASIBLE]
+    J1 --> L
+    J3 --> L
     K --> L
 ```
 
@@ -148,8 +162,10 @@ flowchart TD
 3. The child times only `solve()` with `time.perf_counter()`. The parent checks
    feasibility, recomputes the objective breakdown, and derives solution
    digests.
-4. The benchmark classifies each run into an outcome category from status,
-   termination condition, MIP gap, and invalid-solution flags.
+4. The benchmark classifies each run into an `Outcome` enum category from
+   status, termination condition, MIP gap, extraction-invalid flags, and solver
+   variant; diagnostics such as `mip_dual_bound` and `mip_node_count` are
+   preserved alongside the outcome.
 5. Aggregation computes gaps, outcome counts, and runtime saturation after all
    records are available.
 
