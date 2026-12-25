@@ -1,5 +1,5 @@
 # ==============================================================================
-# Routa Continuous Delivery (.github/workflows/cd.yml)
+# Routa Continuous Delivery (.github/workflows/cd.yaml)
 #
 # Triggered only on `v*.*.*` tag pushes.
 #   1. verify            — runs `make verify` (ruff, pytest, schema-check).
@@ -64,7 +64,7 @@ jobs:
         run: |
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           if ! git merge-base --is-ancestor "${{ github.sha }}" refs/remotes/origin/main; then
-            echo "::error::Tag ${{ github.ref_name }} (${{ github.sha }}) is not an ancestor of origin/main; aborting release." >&2
+            echo "::error::Tag ${GITHUB_REF_NAME} (${{ github.sha }}) is not an ancestor of origin/main; aborting release." >&2
             exit 1
           fi
 
@@ -83,6 +83,36 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Build and validate sanitized public mirror snapshot
+        id: mirror_export
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mirror-work.XXXXXX")"
+
+          # Export exact tagged tree without internal git history
+          git archive --format=tar "${GITHUB_REF_NAME}" | tar -x -C "$WORK_DIR"
+
+          bash .github/scripts/sanitize_mirror.sh "$WORK_DIR" "${GITHUB_REPOSITORY_OWNER:-}"
+
+          echo "work_dir=$WORK_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Extract and validate release notes from CHANGELOG.md
+        id: notes
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          HEADING="## [${VERSION}]"
+          awk -v heading="$HEADING" '
+            index($0, heading) == 1 { flag=1; next }
+            /^## \[/ { flag=0 }
+            flag
+          ' CHANGELOG.md > /tmp/release_notes.md
+
+          if [ ! -s /tmp/release_notes.md ]; then
+            echo "Error: missing or empty CHANGELOG.md entry for ${VERSION}" >&2
+            exit 1
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -127,25 +157,13 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
           outputs: type=image,push=true,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
 
-      - name: Extract release notes from CHANGELOG.md
-        id: notes
+      - name: Append container digest to release notes
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          awk -v ver="$VERSION" '
-            $0 ~ "^## \\[" ver "\\]" { flag=1; next }
-            /^## \[/ { flag=0 }
-            flag
-          ' CHANGELOG.md > /tmp/release_notes.md
-
-          if [ ! -s /tmp/release_notes.md ]; then
-            echo "Error: missing or empty CHANGELOG.md entry for ${VERSION}" >&2
-            exit 1
-          fi
-
+          set -euo pipefail
           {
             echo ""
             echo "### Container Digest"
-            echo "- Image: \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}\`"
+            echo "- Image: \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${GITHUB_REF_NAME}\`"
             echo "- Digest: \`${{ steps.docker_build.outputs.digest }}\`"
           } >> /tmp/release_notes.md
 
@@ -153,35 +171,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" \
+          gh release create "${GITHUB_REF_NAME}" \
             docs/math_formulation.pdf \
             SHA256SUMS \
-            --title "Routa ${{ github.ref_name }}" \
+            --title "Routa ${GITHUB_REF_NAME}" \
             --notes-file /tmp/release_notes.md
 
-      - name: Export and push sanitized snapshot to public mirror
+      - name: Push sanitized snapshot to public mirror
         env:
           MIRROR_TOKEN: ${{ secrets.MIRROR_DEPLOY_TOKEN }}
         run: |
-          WORK_DIR="$(mktemp -d)"
+          set -euo pipefail
+          WORK_DIR="${{ steps.mirror_export.outputs.work_dir }}"
           MIRROR_DIR="$(mktemp -d)"
-
-          # Export exact tagged tree without internal git history
-          git archive --format=tar "${{ github.ref_name }}" | tar -x -C "$WORK_DIR"
-
-          # Remove internal agent configs, local outputs, and generated artifacts
-          rm -rf \
-            "$WORK_DIR/AGENTS.md" \
-            "$WORK_DIR/opencode.json" \
-            "$WORK_DIR/runs" \
-            "$WORK_DIR/site" \
-            "$WORK_DIR/docs/"*.pdf
-
-          # Abort if internal filenames leaked into public docs
-          if grep -rnE "AGENTS\.md|opencode\.json" "$WORK_DIR/README.md" "$WORK_DIR/docs" 2>/dev/null; then
-            echo "Sanitization failed: forbidden internal reference found" >&2
-            exit 1
-          fi
 
           git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/${MIRROR_REPO}.git" "$MIRROR_DIR"
           rsync -a --delete --exclude='.git/' "$WORK_DIR/" "$MIRROR_DIR/"
@@ -191,8 +193,8 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "Release ${{ github.ref_name }}"
-            git tag -f "${{ github.ref_name }}"
+            git commit -m "Release ${GITHUB_REF_NAME}"
+            git tag -f "${GITHUB_REF_NAME}"
             git push origin HEAD --force
-            git push origin "${{ github.ref_name }}" --force
+            git push origin "${GITHUB_REF_NAME}" --force
           fi

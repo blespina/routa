@@ -14,6 +14,10 @@ Run the HMI connected to the stateless backend with zero host solver setup:
 docker run --rm -p 8080:8080 ghcr.io/<owner>/routa:v1.0.0
 ```
 
+Open `http://localhost:8080`. The container runs the stateless backend on
+internal port `8765` and the HMI connects to it over `ws://127.0.0.1:8765`
+server-side, so only port `8080` needs to be published.
+
 For local batch runs (`sim`), mount a scenario directory and output folder explicitly.
 
 ## Key Architectural Trade-offs
@@ -184,15 +188,20 @@ benchmark suite, measurement protocol, metric definitions, and report format.
 
 ```text
 .
-├── src/             # Source code modules (business logic, models)
-├── tests/           # Targeted unit tests (pytest)
-├── docs/            # Technical documentation, API references and UML diagrams (MkDocs + Mermaid)
-├── AGENTS.md        # Operational directives for the autonomous agent
-├── pyproject.toml   # Ruff configuration (linter, NumPy docstrings) and metadata
-├── opencode.json    # Inference configuration for the local agent
-├── mkdocs.yml       # MkDocs documentation configuration with mkdocstrings & Mermaid.js
-├── Dockerfile       # Isolated Ubuntu container environment
-└── Makefile         # Utility project commands
+├── src/                  # Source code modules (business logic, models)
+├── tests/                # Targeted unit tests (pytest)
+├── docs/                 # Technical documentation, API references and UML diagrams (MkDocs + Mermaid)
+├── schemas/              # Published transport JSON Schema
+├── .github/workflows/    # CI verification and tag-driven CD release pipeline
+├── conftest.py           # Root pytest configuration for NiceGUI test fixtures
+├── main.py               # NiceGUI entry point for the testing user fixture
+├── pyproject.toml        # Package metadata, extras, and Ruff configuration (NumPy docstrings)
+├── mkdocs.yml            # MkDocs documentation configuration with mkdocstrings & Mermaid.js
+├── Dockerfile            # Container image exposing the local backend and HMI
+├── docker-entrypoint.sh  # Starts the stateless server and HMI inside the container
+├── CHANGELOG.md          # Release notes consumed by the CD release job
+├── LICENSE               # MIT license
+└── Makefile              # Utility project commands
 ```
 
 ## Key Commands

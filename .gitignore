@@ -43,12 +43,27 @@ docs/*.synctex.gz
 *.swo
 .DS_Store
 
+# Local secrets and environment overrides
+.env
+.env.*
+.envrc
+!.env.example
+
 # Simulation, benchmark & release-staging outputs
 runs/
 benchmark_runs/
 SHA256SUMS
 RELEASE_NOTES.md
 *.log
+
+# Scratch, private notes, and ephemeral artifacts
+scratch/
+private_notes*
+interview_notes*
+*.tmp
+*.bak
+*.orig
+.ipynb_checkpoints/
 
 # Local AI / agentic coding configs (keep out of public mirror)
 AGENTS.md
