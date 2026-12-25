@@ -352,6 +352,10 @@ def test_dockerfile_and_entrypoint_contract() -> None:
     assert "EXPOSE 8765" not in dockerfile
     assert 'pip install --no-cache-dir ".[serve,ui]"' in dockerfile
     assert "VIRTUAL_ENV=/opt/routa-venv" in dockerfile
+    assert "AS builder" in dockerfile
+    assert "USER routa" in dockerfile
+    assert "HEALTHCHECK" in dockerfile
+    assert "ARG " not in dockerfile
 
     entrypoint = (ROOT / "docker-entrypoint.sh").read_text(encoding="utf-8")
     assert "wait -n" in entrypoint
