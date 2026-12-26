@@ -65,4 +65,4 @@ clean:
 	find src tests -type f -name "*.pyc" -delete 2>/dev/null || true
 	find src tests -type d -name "__pycache__" -delete 2>/dev/null || true
 	find . -maxdepth 2 -type d -name "*.egg-info" -exec rm -rf {} +
-	rm -rf build/ dist/ *.egg eggs/ .pytest_cache/ .ruff_cache/ .coverage htmlcov/ site/
+	rm -rf build/ dist/ __pycache__/ *.egg eggs/ .pytest_cache/ .ruff_cache/ .coverage htmlcov/ site/
