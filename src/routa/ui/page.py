@@ -6,6 +6,7 @@ import asyncio
 import copy
 import inspect
 import json
+from contextlib import contextmanager
 from typing import Any, Callable
 
 from nicegui import ui
@@ -24,6 +25,13 @@ from routa.ui.ws_client import WsClient
 _DEBOUNCE_INTERVAL_MS = 200
 _DEFAULT_SERVER_URL = "ws://127.0.0.1:8765"
 _MAX_LOG_LINES = 200
+
+_TAB_TO_PANEL: dict[str, str] = {
+    "Scenario": "scenario",
+    "Nodes": "nodes",
+    "Vehicles": "vehicles",
+    "Events": "events",
+}
 
 _COCKPIT_CSS = """
 <style>
@@ -105,6 +113,21 @@ _KPI_CAPTION_CLASSES = (
 )
 
 
+@contextmanager
+def _sync_guard(holder: dict[str, Any]):
+    """Suppress UI->state feedback loops during hydration and rebuilds."""
+    prev = bool(holder.get("syncing", False))
+    holder["syncing"] = True
+    try:
+        yield
+    finally:
+        holder["syncing"] = prev
+        timer = holder.get("timer")
+        if not prev and timer is not None:
+            timer.cancel()
+            holder["timer"] = None
+
+
 async def auto_connect(holder: dict[str, Any]) -> None:
     """Automatically attempt connecting to the WebSocket server on startup."""
     if holder.get("client") is not None:
@@ -141,6 +164,7 @@ def ui_page() -> None:
         "scenario": validation.scenario,
         "editor": None,
         "json_touched": False,
+        "syncing": False,
         "timer": None,
         "start_button": None,
         "cancel_button": None,
@@ -154,6 +178,8 @@ def ui_page() -> None:
         "last_ws_status": "WebSocket client: not connected",
         "last_counts": None,
         "form_renderers": {},
+        "dirty_panels": set(),
+        "sidebar_tabs": None,
         "timer_host": None,
         "scenario_state": {"dt_s": 60},
     }
@@ -305,6 +331,15 @@ def _build_sidebar(holder: dict[str, Any]) -> None:
         nodes_tab = ui.tab("Nodes")
         vehicles_tab = ui.tab("Vehicles")
         events_tab = ui.tab("Events")
+    holder["sidebar_tabs"] = tabs
+
+    def on_tab_change(event: Any) -> None:
+        panel = _TAB_TO_PANEL.get(str(event.value))
+        if panel and panel in holder.get("dirty_panels", ()):
+            _flush_panel(holder, panel)
+
+    tabs.on_value_change(on_tab_change)
+
     with ui.tab_panels(
         tabs,
         value=scenario_tab,
@@ -1006,14 +1041,31 @@ async def _read_upload(holder: dict[str, Any], file: Any) -> None:
         if isinstance(content, bytes):
             content = content.decode("utf-8")
         parsed = json_to_form(content)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        _append_log(holder, f"Load JSON failed: {exc}")
+        _refresh_log_label(holder)
+        ui.notify(f"Load JSON failed: {exc}", type="negative")
         return
-    if validate_scenario_dict(parsed).scenario is None:
+
+    preview = validate_scenario_dict(parsed)
+    if preview.scenario is None:
+        msg = (
+            "; ".join(f"{i.path}: {i.message}" for i in preview.issues)
+            or "invalid schema"
+        )
+        _append_log(holder, f"Load JSON rejected: {msg}")
+        _refresh_log_label(holder)
+        ui.notify(f"Load JSON rejected: {msg}", type="negative")
         return
+
     holder["document"].clear()
     holder["document"].update(parsed)
-    _validate_now(holder)
-    _refresh_form_panels(holder)
+    holder["json_touched"] = False
+    holder["step_index"] = 0
+    holder["follow_latest_step"] = True
+    with _sync_guard(holder):
+        _validate_now(holder)
+        _refresh_form_panels(holder)
     _refresh_view(holder)
     _update_hero_chart(holder)
 
@@ -1032,8 +1084,9 @@ def _format(holder: dict[str, Any]) -> None:
     parsed = json_to_form(form_to_json(holder["document"]))
     holder["document"].clear()
     holder["document"].update(parsed)
-    _validate_now(holder)
-    _refresh_form_panels(holder)
+    with _sync_guard(holder):
+        _validate_now(holder)
+        _refresh_form_panels(holder)
     _refresh_view(holder)
     _update_hero_chart(holder)
 
@@ -1046,10 +1099,11 @@ def _validate_now(holder: dict[str, Any]) -> ScenarioValidationResult:
         holder["scenario"] = result.scenario
     if holder["editor"] is not None:
         text = form_to_json(holder["document"])
-        editor_view.update_json_editor_text(holder["editor"], text)
-        holder["editor"].line_tooltips = _issue_line_tooltips(
-            text, result.issues
-        )
+        with _sync_guard(holder):
+            editor_view.update_json_editor_text(holder["editor"], text)
+            holder["editor"].line_tooltips = _issue_line_tooltips(
+                text, result.issues
+            )
     if holder["start_button"] is not None:
         holder["start_button"].disabled = not result.valid
     _update_validation_display(holder, result)
@@ -1058,20 +1112,47 @@ def _validate_now(holder: dict[str, Any]) -> ScenarioValidationResult:
 
 def _on_structure_change(holder: dict[str, Any]) -> None:
     """Refresh dependent Events selects and schedule validation."""
-    renderer = holder.get("form_renderers", {}).get("events")
-    if renderer is not None:
-        renderer()
+    if holder.get("syncing"):
+        return
+    tabs = holder.get("sidebar_tabs")
+    active_tab = getattr(tabs, "value", None) if tabs is not None else None
+    active_panel = _TAB_TO_PANEL.get(str(active_tab), "scenario")
+    if active_panel == "events":
+        _flush_panel(holder, "events")
+    else:
+        holder.setdefault("dirty_panels", set()).add("events")
     _schedule_validation(holder)
 
 
-def _refresh_form_panels(holder: dict[str, Any]) -> None:
-    """Rebuild form panels after replacing the shared document."""
-    for renderer in holder.get("form_renderers", {}).values():
+def _flush_panel(holder: dict[str, Any], name: str) -> None:
+    """Rebuild one form panel and clear its dirty flag."""
+    renderer = holder.get("form_renderers", {}).get(name)
+    if renderer is None:
+        return
+    holder.setdefault("dirty_panels", set()).discard(name)
+    with _sync_guard(holder):
         renderer()
+
+
+def _refresh_form_panels(holder: dict[str, Any]) -> None:
+    """Rebuild the active form panel now and mark inactive ones dirty."""
+    renderers = holder.get("form_renderers", {})
+    dirty: set[str] = holder.setdefault("dirty_panels", set())
+    dirty.update(renderers.keys())
+
+    tabs = holder.get("sidebar_tabs")
+    active_tab = getattr(tabs, "value", None) if tabs is not None else None
+    active_panel = _TAB_TO_PANEL.get(str(active_tab), "scenario")
+    _flush_panel(holder, active_panel)
+
+    if active_panel != "events" and "events" in renderers:
+        dirty.add("events")
 
 
 def _schedule_validation(holder: dict[str, Any]) -> None:
     """Schedule a debounced validation run in a persistent slot."""
+    if holder.get("syncing"):
+        return
     timer = holder.get("timer")
     if timer is not None:
         timer.cancel()
@@ -1090,6 +1171,8 @@ def _on_json_change(
     holder: dict[str, Any], event: Any
 ) -> None:
     """Apply a JSON editor text change to the shared document."""
+    if holder.get("syncing"):
+        return
     text = event.value
     try:
         parsed = json_to_form(text)
@@ -1100,8 +1183,9 @@ def _on_json_change(
     document = holder["document"]
     document.clear()
     document.update(parsed)
-    _validate_now(holder)
-    _refresh_form_panels(holder)
+    with _sync_guard(holder):
+        _validate_now(holder)
+        _refresh_form_panels(holder)
 
 
 def _issue_line_tooltips(

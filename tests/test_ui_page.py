@@ -90,6 +90,26 @@ def _tab_names(elements: Iterable[Any]) -> list[str]:
     ]
 
 
+def _page_texts(user) -> set[str]:
+    """Return all string text values currently rendered on the page."""
+    return {
+        getattr(element, "text", None)
+        for element in _descendants(user)
+        if isinstance(getattr(element, "text", None), str)
+    }
+
+
+def _click_tab(user, name: str) -> None:
+    """Click a tab with the given name."""
+    matches = [
+        element
+        for element in user.find(Tab).elements
+        if element.props.get("name") == name
+    ]
+    assert matches, f"expected tab named {name!r}"
+    user.find(name).click()
+
+
 async def _wait_until(predicate, *, timeout: float = 1.0) -> None:
     """Poll a predicate until it becomes true."""
     deadline = asyncio.get_running_loop().time() + timeout
@@ -301,6 +321,48 @@ async def test_load_accepts_scenario_json(user) -> None:
     assert json.loads(editor.value) == document
 
 
+async def test_load_updates_nodes_and_vehicles_tabs_on_cardinality_change(
+    user,
+) -> None:
+    """Loading JSON with changed node/vehicle counts updates both tabs on visit."""
+    await user.open("/")
+    assert "Nodes (3)" in _page_texts(user)
+    assert "Vehicles (1)" in _page_texts(user)
+
+    document = copy.deepcopy(DEFAULT_SCENARIO_DICT)
+    document["run_id"] = "cardinality-change"
+    node_template = copy.deepcopy(document["payload"]["nodes"][-1])
+    for new_id in (10, 11, 12):
+        extra = copy.deepcopy(node_template)
+        extra["id"] = new_id
+        document["payload"]["nodes"].append(extra)
+    vehicle_template = copy.deepcopy(document["payload"]["vehicles"][0])
+    extra_vehicle = copy.deepcopy(vehicle_template)
+    extra_vehicle["id"] = 2
+    document["payload"]["vehicles"].append(extra_vehicle)
+
+    _click_button(user, "Load JSON")
+    upload = next(iter(user.find(Upload).elements))
+    await upload.handle_uploads(
+        [
+            Upload.SmallFileUpload(
+                "scenario.json",
+                "application/json",
+                json.dumps(document).encode("utf-8"),
+            )
+        ]
+    )
+    await _wait_until(
+        lambda: _find_input(user, "run_id").value == "cardinality-change"
+    )
+
+    _click_tab(user, "Nodes")
+    await _wait_until(lambda: "Nodes (6)" in _page_texts(user))
+
+    _click_tab(user, "Vehicles")
+    await _wait_until(lambda: "Vehicles (2)" in _page_texts(user))
+
+
 async def test_export_then_load_round_trips_scenario_json(user) -> None:
     """The exported scenario.json can be loaded back without changing it."""
     await user.open("/")
@@ -431,7 +493,35 @@ async def test_json_edit_resyncs_form_fields(user) -> None:
 
     run_input = _find_input(user, "run_id")
     assert run_input.value == "json-run"
-    assert len(_buttons_with_label(user, "Remove")) == 2
+    _click_tab(user, "Nodes")
+    await _wait_until(lambda: "Nodes (1)" in _page_texts(user))
+
+
+def test_sync_guard_and_dirty_panel_flush() -> None:
+    """_sync_guard suppresses re-entrancy and _flush_panel clears dirty flags."""
+    calls: list[str] = []
+    holder: dict[str, Any] = {
+        "syncing": False,
+        "timer": None,
+        "dirty_panels": {"nodes", "vehicles", "events"},
+        "form_renderers": {
+            "nodes": lambda: calls.append("nodes"),
+            "vehicles": lambda: calls.append("vehicles"),
+            "events": lambda: calls.append("events"),
+        },
+        "sidebar_tabs": SimpleNamespace(value="Scenario"),
+    }
+
+    with page_module._sync_guard(holder):
+        assert holder["syncing"] is True
+        page_module._schedule_validation(holder)
+        assert holder["timer"] is None
+    assert holder["syncing"] is False
+
+    page_module._flush_panel(holder, "nodes")
+    assert calls == ["nodes"]
+    assert "nodes" not in holder["dirty_panels"]
+    assert {"vehicles", "events"} <= holder["dirty_panels"]
 
 
 def test_selected_plan_follows_step_results() -> None:
@@ -479,11 +569,7 @@ async def test_cockpit_matches_reference_layout_and_colors(user) -> None:
     ):
         assert _has_class(header, class_name)
 
-    texts = {
-        getattr(element, "text", None)
-        for element in elements
-        if isinstance(getattr(element, "text", None), str)
-    }
+    texts = _page_texts(user)
     for expected in (
         "ROUTA",
         "Horizon & Solver",
