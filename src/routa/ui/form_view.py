@@ -65,7 +65,7 @@ def build_scenario_panel(
                         on_change,
                     )
                     _build_step_dt_input(scenario_state, on_change)
-                    _build_number_input(
+                    _build_int_input(
                         document,
                         "payload.solver_config.random_seed",
                         "Seed",

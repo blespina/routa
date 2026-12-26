@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import inspect
 import json
@@ -104,6 +105,24 @@ _KPI_CAPTION_CLASSES = (
 )
 
 
+async def auto_connect(holder: dict[str, Any]) -> None:
+    """Automatically attempt connecting to the WebSocket server on startup."""
+    if holder.get("client") is not None:
+        return
+    import sys
+    ws_client_cls = getattr(sys.modules[__name__], "WsClient", WsClient)
+    client = ws_client_cls(_DEFAULT_SERVER_URL)
+    holder["client"] = client
+    _refresh_view(holder)
+    try:
+        await client.connect()
+    except Exception as exc:  # pragma: no cover - network failure UI
+        client.snapshot.connection_error = str(exc)
+        _append_log(holder, f"WebSocket connect failed: {exc}")
+        _refresh_log_label(holder)
+    _refresh_view(holder)
+
+
 def ui_page() -> None:
     """Build the HMI cockpit page.
 
@@ -159,6 +178,7 @@ def ui_page() -> None:
         _build_diagnostics(holder)
 
     ui.timer(0.2, lambda: _refresh_view(holder))
+    ui.timer(0.2, lambda: asyncio.create_task(auto_connect(holder)), once=True)
 
 
 def _secondary_button(
@@ -384,14 +404,19 @@ def _build_scenario_sidebar(
 
         async def connect_handler(event: Any) -> None:
             """Connect to the configured WebSocket server."""
-            client = WsClient(server_url_input.value)
+            import sys
+            ws_client_cls = getattr(sys.modules[__name__], "WsClient", WsClient)
+            client = ws_client_cls(server_url_input.value)
+            holder["client"] = client
+            _refresh_view(holder)
             try:
                 await client.connect()
             except Exception as exc:  # pragma: no cover - network failure UI
+                client.snapshot.connection_error = str(exc)
                 _append_log(holder, f"WebSocket connect failed: {exc}")
                 _refresh_log_label(holder)
+                _refresh_view(holder)
                 return
-            holder["client"] = client
             _append_log(holder, "WebSocket client: connected")
             _refresh_view(holder)
 
@@ -449,11 +474,36 @@ def _build_control_bar(holder: dict[str, Any]) -> None:
         "shrink-0 routa-control-bar"
     ):
         with ui.row().classes("w-full items-center gap-3"):
+            async def run_handler(event: Any = None) -> None:
+                """Start simulation run via WebSocket client."""
+                client = holder.get("client")
+                scenario = holder.get("scenario")
+                validation = holder.get("validation")
+                if validation is None or not validation.valid:
+                    return
+                if client is None or scenario is None:
+                    _append_log(holder, "Cannot run: client or scenario missing")
+                    _refresh_log_label(holder)
+                    return
+                snapshot = getattr(client, "snapshot", None)
+                if snapshot is None or getattr(snapshot, "disconnected", False):
+                    _append_log(holder, "Cannot run: WebSocket not connected")
+                    _refresh_log_label(holder)
+                    return
+                try:
+                    await client.start_simulation(scenario)
+                    _append_log(holder, f"Simulation started: {scenario.payload.simulation_id}")
+                except Exception as exc:
+                    _append_log(holder, f"Start simulation failed: {exc}")
+                    _refresh_log_label(holder)
+                    return
+                _refresh_view(holder)
+
             run_button = ui.button(
                 "Run",
-                on_click=lambda: None,
                 icon="play_arrow",
-            )
+            ).mark("run-button")
+            run_button.on_click(run_handler)
             run_button.props("unelevated dense color=slate-900").classes(
                 "routa-run-button text-xs bg-slate-900 text-white"
             )
@@ -631,8 +681,9 @@ def _update_ws_badge(
         return
     disconnected = getattr(snapshot, "disconnected", False)
     connection_error = getattr(snapshot, "connection_error", None)
+    handshake = getattr(snapshot, "handshake", None)
     connected = (
-        getattr(snapshot, "handshake", None) is not None
+        handshake is not None
         and not disconnected
         and connection_error is None
     )
@@ -650,12 +701,19 @@ def _update_ws_badge(
             icon_name="error",
             tone="error",
         )
-    else:
+    elif disconnected:
         _set_status_badge(
             badge,
             text="○ WS Offline",
             icon_name="wifi_off",
             tone="offline",
+        )
+    else:
+        _set_status_badge(
+            badge,
+            text="○ WS Connecting",
+            icon_name="wifi",
+            tone="neutral",
         )
 
 
@@ -956,6 +1014,8 @@ async def _read_upload(holder: dict[str, Any], file: Any) -> None:
     holder["document"].update(parsed)
     _validate_now(holder)
     _refresh_form_panels(holder)
+    _refresh_view(holder)
+    _update_hero_chart(holder)
 
 
 def _download(holder: dict[str, Any]) -> None:
@@ -974,6 +1034,8 @@ def _format(holder: dict[str, Any]) -> None:
     holder["document"].update(parsed)
     _validate_now(holder)
     _refresh_form_panels(holder)
+    _refresh_view(holder)
+    _update_hero_chart(holder)
 
 
 def _validate_now(holder: dict[str, Any]) -> ScenarioValidationResult:
@@ -1064,4 +1126,4 @@ def _find_line(text: str, path: str) -> int | None:
     return None
 
 
-__all__ = ["ui_page"]
+__all__ = ["ui_page", "auto_connect"]

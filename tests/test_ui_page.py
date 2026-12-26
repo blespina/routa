@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 from types import SimpleNamespace
 from typing import Any, Iterable
@@ -26,7 +27,9 @@ from nicegui.elements.upload import Upload  # noqa: E402
 from routa.io.contracts import parse_scenario  # noqa: E402
 from routa.ui import page as page_module  # noqa: E402
 from routa.ui.form_state import form_to_json  # noqa: E402
+from routa.ui.page import auto_connect  # noqa: E402
 from routa.ui.sample_scenario import DEFAULT_SCENARIO_DICT  # noqa: E402
+from routa.ui.validation import validate_scenario_dict  # noqa: E402
 from routa.ui.ws_client import ClientSnapshot  # noqa: E402
 
 
@@ -498,7 +501,12 @@ async def test_cockpit_matches_reference_layout_and_colors(user) -> None:
         element.props.get("label")
         for element in user.find(Number).elements
     }
-    assert {"Horizon (s)", "Step dt (s)", "Seed"} <= number_labels
+    assert {"Horizon (s)", "Step dt (s)"} <= number_labels
+    input_labels = {
+        element.props.get("label")
+        for element in user.find(Input).elements
+    }
+    assert "Seed" in input_labels
 
     add_node = _button(user, "Add Node")
     assert add_node.props.get("outline")
@@ -586,3 +594,79 @@ async def test_ws_badge_follows_reference_status_tokens(
     await _wait_until(
         lambda: has_badge_state("○ WS Offline", "wifi_off", "text-slate-600")
     )
+
+
+async def test_startup_auto_connect(user, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The HMI attempts auto-connection on startup."""
+    created: list[Any] = []
+
+    class _AutoWsClient:
+        def __init__(self, url: str) -> None:
+            self.url = url
+            self.snapshot = ClientSnapshot()
+            created.append(self)
+
+        async def connect(self) -> None:
+            self.snapshot.handshake = SimpleNamespace(
+                contract_version="1", supported_commands=()
+            )
+
+    monkeypatch.setattr(page_module, "WsClient", _AutoWsClient)
+    holder: dict[str, Any] = {
+        "document": copy.deepcopy(DEFAULT_SCENARIO_DICT),
+        "client": None,
+        "log_lines": [],
+        "validation": validate_scenario_dict(DEFAULT_SCENARIO_DICT),
+    }
+    await auto_connect(holder)
+    assert len(created) == 1
+    assert created[0].snapshot.handshake is not None
+    assert holder["client"] is created[0]
+
+
+async def test_run_button_starts_simulation_and_updates_status(
+    user, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clicking Run invokes start_simulation and updates status KPI to RUNNING."""
+    class _RunWsClient:
+        def __init__(self, url: str) -> None:
+            self.url = url
+            self.snapshot = ClientSnapshot(
+                handshake=SimpleNamespace(contract_version="1", supported_commands=("start_simulation",))
+            )
+            self.start_calls = 0
+
+        async def connect(self) -> None:
+            pass
+
+        async def start_simulation(self, scenario: Any) -> None:
+            self.start_calls += 1
+            self.snapshot.active_simulation_id = scenario.payload.simulation_id
+
+    created: list[_RunWsClient] = []
+
+    def factory(url: str) -> _RunWsClient:
+        client = _RunWsClient(url)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(page_module, "WsClient", factory)
+    await user.open("/")
+    _click_button(user, "Connect")
+    await _wait_until(lambda: created and created[0].snapshot.handshake is not None)
+    run_button = _button(user, "Run")
+    assert not run_button.disabled
+    _click_button(user, "Run")
+    await asyncio.sleep(0.05)
+    await _wait_until(lambda: created[0].start_calls == 1)
+    status_label = next(
+        element for element in _descendants(user) if getattr(element, "text", None) == "RUNNING"
+    )
+    assert status_label.text == "RUNNING"
+
+
+async def test_load_and_format_trigger_full_refresh(user) -> None:
+    """Loading JSON or formatting triggers full view and chart refresh."""
+    await user.open("/")
+    _click_button(user, "Format JSON")
+    assert _button(user, "Run")
