@@ -60,8 +60,8 @@ containment.
 | --- | --- |
 | Header (`h-12`, dark `bg-slate-900 text-slate-100`) | `ROUTA` wordmark; WebSocket status badge pairing icon + text + semantic color (`● WS Live` emerald, `▲ WS Error` red, `○ WS Offline` slate); monospace `schema v1`; monospace `run_id`; outlined `color=white` `Load JSON` and `Export` buttons. |
 | Sidebar (380px) | `Scenario`, `Nodes`, `Vehicles`, `Events` tabs above `ui.tab_panels(animated=False, keep_alive=True)`. Scenario's Structured Form opens with the `Horizon & Solver` card (`Horizon (s)`, `Step dt (s)`, `Seed`) and nests `Structured Form` / `JSON` sub-tabs, the shared validation badge/issue list, `Validate`, `Format JSON`, `Server URL` input, and `Connect`. Nodes has a `Nodes (n)` header with `Add Node`, then compact field cards; Vehicles has a `Vehicles (n)` header and cards; Events shows `Injected Events (0)` plus locked-arc and prior-assignment cards. |
-| Main workspace | 4-card `p-2.5` KPI strip (`Status` plain `RUNNING`/`IDLE`, `Objective`, `Violations`, `Step`), a flex `p-2` hero card containing only the ECharts canvas (no `aspect-square`), and the bottom control bar. The KPI `Objective` value is a `—` placeholder because `StepResultDTO` defines no objective field; `Step` shows `<index> / <max cached index>`. |
-| Control bar | `p-3` card with solid primary `Run` (`color=slate-900`, enabled only when the document validates), outlined destructive `Cancel` (`color=negative`, disabled while idle; opens a confirmation dialog while a run is active), an undecorated scrub slider over cached `snapshot.step_results`, and the monospace `t=<n>` readout. Scrub changes select an already-cached plan and never request new server frames. |
+| Main workspace | 4-card `p-2.5` KPI strip (`Status` plain `RUNNING`/`IDLE`, `Objective`, `Violations`, `Step`), a flex `p-2` hero card containing only the ECharts canvas (no `aspect-square`), and the bottom control bar. The KPI `Objective` value shows a numeric objective exposed by the selected step result or its plan when available (falling back to cached plans when no step results exist); otherwise it shows `—`. The current `StepResultDTO` and `SchedulePlanDTO` contracts define no objective field, so live server frames currently show `—` unless the DTO/client contracts are extended to expose one. `Step` shows `<index> / <max cached index>`. |
+| Control bar | `p-3` card with solid primary `Run` (`color=slate-900`, enabled only when the document validates), outlined destructive `Cancel` (`color=negative`, disabled while idle; opens a confirmation dialog while a run is active), an undecorated scrub slider over cached `snapshot.step_results`, and the monospace `t=<n>` readout. Scrub changes select an already-cached step result (or its attached plan) and never request new server frames; when only plans are cached, the slider stays at index 0 and the selected plan follows the follow-latest flag (latest by default). |
 | Diagnostics drawer | Collapsed-by-default `ui.expansion("Diagnostics (Audit / StepResultDTO / Logs)", value=False)` at the bottom of the viewport. Its internal `audit.json`, `StepResultDTO`, and `Stream Log` tabs sit on a dark `bg-slate-950 text-slate-100` panel showing pretty-printed contract JSON (`{}` placeholders) and a bounded stream log capped at 200 lines (`(empty)` when no lines exist). |
 
 ### Button Hierarchy
@@ -189,8 +189,8 @@ Frame dispatch (one receiver task in the NiceGUI event loop):
 
 | Server `kind` | UI effect |
 | --- | --- |
-| `step_result` | Status KPI text (`RUNNING` while a run is active, otherwise `IDLE`), step readout, and selected `StepResultDTO` diagnostics; the hero follows the plan attached to the selected step result (route series clear when a step has no plan). |
-| `schedule_plan` | Cache a plan for playback; the scrub slider selects an already-cached plan without requesting new frames. |
+| `step_result` | Status KPI text (`RUNNING` while a run is active, otherwise `IDLE`), Objective KPI value from the selected step result, its attached plan, or cached fallback plans when no step results exist, when a numeric objective is exposed (`—` otherwise; current `StepResultDTO`/`SchedulePlanDTO` contracts define no objective field, so live frames currently show `—` unless the DTO/client contracts are extended to expose one), step readout, and selected `StepResultDTO` diagnostics; the hero follows the plan attached to the selected step result, falling back to cached plans when no step results exist (route series clear when the selected plan is absent). |
+| `schedule_plan` | Cache a plan for playback; cached plans supply the hero and Objective KPI fallback when no step results exist, without requesting new frames. |
 | `audit_record` | Parse `runtime.statistics`, `runtime.wall_clock_seconds`, and `reproducible.input_digest`; show latest record under `audit.json`. |
 | `validation_error` + `public_error` | Consecutive paired frames (same `correlation_id`) collapse into one entry showing the local `code` + `path` and the public `category`/`code`; violation count feeds the KPI value (red/bold when non-zero). |
 | `cancelled` | Mark cancelled, clear the active simulation so the KPI Status returns to `IDLE`, and re-enable `Run`. |
@@ -262,6 +262,10 @@ flowchart LR
 - There is no mid-solve preemption; cancellation is checked between epochs.
 - The structured form does not validate while typing; validation runs
   debounced on edits (200 ms) and on explicit **Validate**.
-- In this UI iteration, **Run** is a UI-only primary control and does not
-  start a simulation; the scrub slider selects an already-cached plan from
-  the client snapshot without requesting new frames.
+- The scrub slider selects an already-cached step result or its attached
+  plan without requesting new frames; when only plans are cached, the
+  slider stays at index 0 and the selected plan follows the follow-latest
+  flag (latest by default).
+- The current `StepResultDTO` and `SchedulePlanDTO` contracts expose no
+  objective field, so the Objective KPI displays `—` for live server frames
+  unless the DTO/client contracts are extended to expose one.

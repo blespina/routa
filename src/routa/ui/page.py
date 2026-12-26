@@ -6,7 +6,11 @@ import asyncio
 import copy
 import inspect
 import json
+import math
+import numbers
+from collections.abc import Mapping
 from contextlib import contextmanager
+from decimal import Decimal
 from typing import Any, Callable
 
 from nicegui import ui
@@ -521,7 +525,7 @@ def _build_control_bar(holder: dict[str, Any]) -> None:
                     _refresh_log_label(holder)
                     return
                 snapshot = getattr(client, "snapshot", None)
-                if snapshot is None or getattr(snapshot, "disconnected", False):
+                if snapshot is None or _read_field(snapshot, "disconnected"):
                     _append_log(holder, "Cannot run: WebSocket not connected")
                     _refresh_log_label(holder)
                     return
@@ -615,7 +619,7 @@ def _on_cancel_click(holder: dict[str, Any]) -> None:
     snapshot = getattr(client, "snapshot", None) if client is not None else None
     if client is None or snapshot is None:
         return
-    if getattr(snapshot, "active_simulation_id", None) is None:
+    if _read_field(snapshot, "active_simulation_id") is None:
         return
 
     def confirm() -> Any:
@@ -666,6 +670,9 @@ def _on_step_change(holder: dict[str, Any], event: Any) -> None:
     holder["follow_latest_step"] = index >= int(holder.get("max_step", 0))
     _set_step_texts(holder, index)
     _update_hero_chart(holder)
+    client = holder.get("client")
+    snapshot = getattr(client, "snapshot", None) if client is not None else None
+    _update_kpis(holder, snapshot)
     _update_step_result_diagnostic(holder)
 
 
@@ -692,8 +699,8 @@ def _refresh_view(holder: dict[str, Any]) -> None:
     client = holder.get("client")
     snapshot = getattr(client, "snapshot", None) if client is not None else None
     _update_ws_badge(holder, snapshot)
-    _update_kpis(holder, snapshot)
     _update_step_and_chart(holder, snapshot)
+    _update_kpis(holder, snapshot)
     _update_diagnostics(holder, client, snapshot)
     _update_cancel_state(holder, snapshot)
 
@@ -714,9 +721,9 @@ def _update_ws_badge(
             tone="offline",
         )
         return
-    disconnected = getattr(snapshot, "disconnected", False)
-    connection_error = getattr(snapshot, "connection_error", None)
-    handshake = getattr(snapshot, "handshake", None)
+    disconnected = _read_field(snapshot, "disconnected")
+    connection_error = _read_field(snapshot, "connection_error")
+    handshake = _read_field(snapshot, "handshake")
     connected = (
         handshake is not None
         and not disconnected
@@ -753,18 +760,32 @@ def _update_ws_badge(
 
 
 def _update_kpis(holder: dict[str, Any], snapshot: Any) -> None:
-    """Refresh the status and violation KPI values."""
+    """Refresh the status, objective, and violation KPI values."""
     active = (
         snapshot is not None
-        and getattr(snapshot, "active_simulation_id", None) is not None
-        and not getattr(snapshot, "disconnected", False)
-        and not getattr(snapshot, "cancelled", False)
+        and _read_field(snapshot, "active_simulation_id") is not None
+        and not _read_field(snapshot, "disconnected")
+        and not _read_field(snapshot, "cancelled")
     )
     status_label = holder.get("status_kpi")
     if status_label is not None:
         status_text = "RUNNING" if active else "IDLE"
         if status_label.text != status_text:
             status_label.set_text(status_text)
+
+    objective_val = holder.get("objective_kpi_value")
+    if objective_val is not None:
+        index = int(holder.get("step_index", 0))
+        follow_latest = bool(holder.get("follow_latest_step", True))
+        selected_step = _selected_step_result(snapshot, index, follow_latest)
+        objective = _numeric_objective(selected_step)
+        if objective is None:
+            objective = _numeric_objective(
+                _selected_plan(snapshot, index, follow_latest)
+            )
+        objective_text = f"{objective:g}" if objective is not None else "—"
+        if objective_val.text != objective_text:
+            objective_val.set_text(objective_text)
 
     errors = _snapshot_items(snapshot, "errors")
     count = len(errors)
@@ -807,21 +828,73 @@ def _update_step_and_chart(holder: dict[str, Any], snapshot: Any) -> None:
     _update_hero_chart(holder)
 
 
+def _selected_step_result(
+    snapshot: Any, index: int, follow_latest: bool
+) -> Any:
+    """Resolve the currently selected cached step result."""
+    step_results = _snapshot_items(snapshot, "step_results")
+    if not step_results:
+        return None
+    selected = len(step_results) - 1 if follow_latest else index
+    if 0 <= selected < len(step_results):
+        return step_results[selected]
+    return None
+
+
 def _selected_plan(
     snapshot: Any, index: int, follow_latest: bool
 ) -> Any:
     """Resolve the plan for a step from cached step results or plans."""
     step_results = _snapshot_items(snapshot, "step_results")
     if step_results:
-        selected = len(step_results) - 1 if follow_latest else index
-        if 0 <= selected < len(step_results):
-            return getattr(step_results[selected], "plan", None)
-        return None
+        step = _selected_step_result(snapshot, index, follow_latest)
+        return _read_field(step, "plan") if step is not None else None
     plans = _snapshot_items(snapshot, "plans")
     if not plans:
         return None
     selected = len(plans) - 1 if follow_latest else index
     return plans[selected] if 0 <= selected < len(plans) else None
+
+
+def _read_field(obj: Any, name: str) -> Any:
+    """Read a field from an attribute or mapping object.
+
+    Mapping support covers snapshot/item field reads and test doubles; hero
+    rendering and live client snapshots expect dataclass/DTO attributes.
+    """
+    if obj is None:
+        return None
+    if isinstance(obj, Mapping):
+        return obj.get(name)
+    return getattr(obj, name, None)
+
+
+def _numeric_objective(obj: Any) -> float | None:
+    """Extract a finite numeric objective from a step result or plan."""
+    candidates = [
+        _read_field(obj, "objective"),
+        _read_field(obj, "objective_value"),
+    ]
+    metrics = _read_field(obj, "metrics")
+    if metrics is not None:
+        candidates.extend(
+            [
+                _read_field(metrics, "objective_value"),
+                _read_field(metrics, "objective"),
+            ]
+        )
+    for candidate in candidates:
+        if isinstance(candidate, bool) or not isinstance(
+            candidate, (numbers.Real, Decimal)
+        ):
+            continue
+        try:
+            value = float(candidate)
+        except (OverflowError, TypeError, ValueError):
+            continue
+        if math.isfinite(value):
+            return value
+    return None
 
 
 def _update_hero_chart(holder: dict[str, Any]) -> None:
@@ -867,23 +940,26 @@ def _update_diagnostics(
         prev_steps, prev_plans, prev_audits, prev_errors = previous
         if len(step_results) > prev_steps:
             last = step_results[-1]
+            outcome = _read_field(last, "outcome")
             _append_log(
                 holder,
-                f"step_result: {_outcome_value(last.outcome)}",
+                f"step_result: {'' if outcome is None else _outcome_value(outcome)}",
             )
         if len(plans) > prev_plans:
             last_plan = plans[-1]
+            plan_id = _read_field(last_plan, "plan_id")
             _append_log(
                 holder,
-                f"schedule_plan: {getattr(last_plan, 'plan_id', '')}",
+                f"schedule_plan: {'' if plan_id is None else plan_id}",
             )
         if len(audits) > prev_audits:
             _append_log(holder, "audit_record received")
         if len(errors) > prev_errors:
             last_error = errors[-1]
+            error_code = _read_field(last_error, "code")
             _append_log(
                 holder,
-                f"error: {getattr(last_error, 'code', '')}",
+                f"error: {'' if error_code is None else error_code}",
             )
     holder["last_counts"] = counts
     _refresh_log_label(holder)
@@ -896,9 +972,11 @@ def _update_step_result_diagnostic(holder: dict[str, Any]) -> None:
         return
     client = holder.get("client")
     snapshot = getattr(client, "snapshot", None) if client is not None else None
-    step_results = _snapshot_items(snapshot, "step_results")
-    index = int(holder.get("step_index", 0))
-    step = step_results[index] if 0 <= index < len(step_results) else None
+    step = _selected_step_result(
+        snapshot,
+        int(holder.get("step_index", 0)),
+        bool(holder.get("follow_latest_step", True)),
+    )
     text = _pretty_json(step) if step is not None else "{}"
     if getattr(code, "content", None) != text:
         code.content = text
@@ -911,9 +989,9 @@ def _update_cancel_state(holder: dict[str, Any], snapshot: Any) -> None:
         return
     active = (
         snapshot is not None
-        and getattr(snapshot, "active_simulation_id", None) is not None
-        and not getattr(snapshot, "disconnected", False)
-        and not getattr(snapshot, "cancelled", False)
+        and _read_field(snapshot, "active_simulation_id") is not None
+        and not _read_field(snapshot, "disconnected")
+        and not _read_field(snapshot, "cancelled")
     )
     if cancel_button.disabled != (not active):
         cancel_button.disabled = not active
@@ -923,12 +1001,12 @@ def _connection_message(client: Any, snapshot: Any) -> str:
     """Return the human-readable WebSocket connection state."""
     if client is None or snapshot is None:
         return "WebSocket client: not connected"
-    if getattr(snapshot, "disconnected", False):
+    if _read_field(snapshot, "disconnected"):
         return "WebSocket client: disconnected"
-    connection_error = getattr(snapshot, "connection_error", None)
+    connection_error = _read_field(snapshot, "connection_error")
     if connection_error:
         return f"WebSocket client: error ({connection_error})"
-    if getattr(snapshot, "handshake", None) is not None:
+    if _read_field(snapshot, "handshake") is not None:
         plans = _snapshot_items(snapshot, "plans")
         return f"WebSocket client: connected ({len(plans)} plans)"
     return "WebSocket client: not connected"
@@ -953,16 +1031,18 @@ def _refresh_log_label(holder: dict[str, Any]) -> None:
 
 
 def _snapshot_items(snapshot: Any, name: str) -> list[Any]:
-    """Return a snapshot list attribute or an empty list."""
-    if snapshot is None:
-        return []
-    items = getattr(snapshot, name, None)
+    """Return a snapshot list attribute or mapping entry as a list."""
+    items = _read_field(snapshot, name)
     return list(items) if items else []
 
 
 def _outcome_value(outcome: Any) -> str:
     """Return the public string value of a step outcome or enum."""
-    return str(getattr(outcome, "value", outcome))
+    if isinstance(outcome, Mapping):
+        value = outcome.get("value")
+    else:
+        value = getattr(outcome, "value", outcome)
+    return "" if value is None else str(value)
 
 
 def _pretty_json(value: Any) -> str:

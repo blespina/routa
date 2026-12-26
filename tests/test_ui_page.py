@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+from decimal import Decimal
+from fractions import Fraction
 from types import SimpleNamespace
 from typing import Any, Iterable
 
@@ -19,6 +21,7 @@ from nicegui.elements.echart.echart import EChart  # noqa: E402
 from nicegui.elements.expansion import Expansion  # noqa: E402
 from nicegui.elements.icon import Icon  # noqa: E402
 from nicegui.elements.input import Input  # noqa: E402
+from nicegui.elements.label import Label  # noqa: E402
 from nicegui.elements.number import Number  # noqa: E402
 from nicegui.elements.slider import Slider  # noqa: E402
 from nicegui.elements.tabs import Tab  # noqa: E402
@@ -97,6 +100,48 @@ def _page_texts(user) -> set[str]:
         for element in _descendants(user)
         if isinstance(getattr(element, "text", None), str)
     }
+
+
+def _kpi_value(user: Any, title: str) -> str:
+    """Return the value displayed on the KPI card captioned ``title``."""
+    for card in _descendants(user):
+        if not _has_class(card, "routa-kpi-card"):
+            continue
+        children = list(card.descendants())
+        if not any(
+            isinstance(child, Label) and child.text == title
+            for child in children
+        ):
+            continue
+        value = next(
+            (
+                child
+                for child in children
+                if isinstance(child, Label) and _has_class(child, "text-base")
+            ),
+            None,
+        )
+        assert value is not None, f"missing value label for KPI {title!r}"
+        return value.text
+    raise AssertionError(f"expected KPI card captioned {title!r}")
+
+
+class _StubLabel:
+    """Minimal label stand-in exposing text and set_text."""
+
+    def __init__(self, text: str) -> None:
+        """Seed the label text and change counter."""
+        self.text = text
+        self.set_calls = 0
+
+    def set_text(self, text: str) -> None:
+        """Replace the label text and count the update."""
+        self.text = text
+        self.set_calls += 1
+
+    def classes(self, *args: Any, **kwargs: Any) -> _StubLabel:
+        """Accept class mutations for stub KPI labels."""
+        return self
 
 
 def _click_tab(user, name: str) -> None:
@@ -540,6 +585,378 @@ def test_selected_plan_follows_step_results() -> None:
     assert page_module._selected_plan(plans_only, 0, True) == "y"
 
 
+def test_numeric_objective_probes_fields_and_rejects_invalid_values() -> None:
+    """Objective probing prioritizes supported numeric fields and rejects invalid values."""
+    assert page_module._numeric_objective(
+        SimpleNamespace(
+            objective=1.0,
+            objective_value=2.0,
+            metrics=SimpleNamespace(objective_value=3.0, objective=4.0),
+        )
+    ) == 1.0
+    assert page_module._numeric_objective(
+        SimpleNamespace(
+            objective_value=2.0,
+            metrics=SimpleNamespace(objective_value=3.0, objective=4.0),
+        )
+    ) == 2.0
+    assert page_module._numeric_objective(
+        SimpleNamespace(
+            metrics=SimpleNamespace(objective_value=3.0, objective=4.0)
+        )
+    ) == 3.0
+    assert page_module._numeric_objective(
+        SimpleNamespace(metrics=SimpleNamespace(objective=4.0))
+    ) == 4.0
+    assert page_module._numeric_objective(
+        SimpleNamespace(metrics={"objective": 4.5})
+    ) == 4.5
+    assert page_module._numeric_objective(
+        {"objective": Decimal("42.5")}
+    ) == 42.5
+    assert page_module._numeric_objective(
+        SimpleNamespace(objective=True, objective_value=5.5)
+    ) == 5.5
+    assert page_module._numeric_objective(
+        SimpleNamespace(objective=float("inf"), objective_value=6.5)
+    ) == 6.5
+    assert page_module._numeric_objective(
+        SimpleNamespace(objective=10**400, objective_value=6.5)
+    ) == 6.5
+    assert page_module._numeric_objective(
+        SimpleNamespace(objective=Decimal("sNaN"), objective_value=6.5)
+    ) == 6.5
+    for invalid in (
+        True,
+        "7.5",
+        float("inf"),
+        float("-inf"),
+        float("nan"),
+        complex(1.0, 0.0),
+        10**400,
+        Fraction(10**400, 1),
+        Decimal("NaN"),
+        Decimal("Infinity"),
+        Decimal("-Infinity"),
+        Decimal("sNaN"),
+    ):
+        assert (
+            page_module._numeric_objective(SimpleNamespace(objective=invalid))
+            is None
+        )
+    assert page_module._numeric_objective(SimpleNamespace()) is None
+    assert page_module._numeric_objective(None) is None
+
+
+def test_update_kpis_resolves_objective_fallbacks_and_mapping_snapshots() -> None:
+    """Objective resolves from steps, plans, and mapping snapshots."""
+    objective = _StubLabel("—")
+    status = _StubLabel("IDLE")
+    violations = _StubLabel("0")
+    holder: dict[str, Any] = {
+        "step_index": 1,
+        "follow_latest_step": False,
+        "status_kpi": status,
+        "objective_kpi_value": objective,
+        "violations_kpi_value": violations,
+    }
+
+    step_attached_plan = SimpleNamespace(
+        step_results=[
+            SimpleNamespace(objective=1.0, plan=None),
+            SimpleNamespace(
+                metrics={"objective": 9.5}, plan={"objective": 8.0}
+            ),
+        ],
+        plans=[{"objective": 100.0}],
+    )
+    page_module._update_kpis(holder, step_attached_plan)
+    assert objective.text == "9.5"
+
+    plan_fallback = {
+        "step_results": [
+            {"objective_value": 2.0},
+            {"plan": {"objective": 7.5}},
+        ],
+        "plans": [{"objective": 100.0}],
+    }
+    page_module._update_kpis(holder, plan_fallback)
+    assert objective.text == "7.5"
+
+    invalid_step_plan = SimpleNamespace(
+        step_results=[
+            SimpleNamespace(objective=float("inf"), plan={"objective": 8.5})
+        ],
+        plans=[],
+    )
+    holder["step_index"] = 0
+    page_module._update_kpis(holder, invalid_step_plan)
+    assert objective.text == "8.5"
+
+    zero_objective = SimpleNamespace(
+        step_results=[SimpleNamespace(objective=0.0)],
+        plans=[],
+    )
+    page_module._update_kpis(holder, zero_objective)
+    assert objective.text == "0"
+
+    holder["follow_latest_step"] = True
+    plans_only = {
+        "step_results": [],
+        "plans": [{"objective": 3.0}, {"objective": 4.5}],
+    }
+    page_module._update_kpis(holder, plans_only)
+    assert objective.text == "4.5"
+    calls = objective.set_calls
+    page_module._update_kpis(holder, plans_only)
+    assert objective.set_calls == calls
+
+    running = {
+        "active_simulation_id": "sim-1",
+        "step_results": [{"objective": 1.0}],
+        "plans": [],
+        "errors": [],
+    }
+    holder["follow_latest_step"] = False
+    page_module._update_kpis(holder, running)
+    assert status.text == "RUNNING"
+    assert objective.text == "1"
+
+    cancelled = {
+        "active_simulation_id": "sim-1",
+        "cancelled": True,
+        "step_results": [{"objective": 1.0}],
+        "plans": [],
+        "errors": [],
+    }
+    page_module._update_kpis(holder, cancelled)
+    assert status.text == "IDLE"
+
+    disconnected = {
+        "active_simulation_id": "sim-1",
+        "disconnected": True,
+        "step_results": [{"objective": 1.0}],
+        "plans": [],
+        "errors": [],
+    }
+    page_module._update_kpis(holder, disconnected)
+    assert status.text == "IDLE"
+
+
+def test_refresh_view_aligns_kpi_chart_and_diagnostics_after_clamp() -> None:
+    """Refresh clamps a stale index before KPI, chart, and diagnostics select."""
+    objective = _StubLabel("—")
+    status = _StubLabel("IDLE")
+    violations = _StubLabel("0")
+    code = SimpleNamespace(content="{}")
+    snapshot = SimpleNamespace(
+        active_simulation_id="sim-1",
+        errors=[],
+        step_results=[
+            SimpleNamespace(objective=1.0, plan=None, outcome="valid_plan"),
+            SimpleNamespace(
+                objective=9.5,
+                plan={"objective": 9.5},
+                outcome="valid_plan",
+            ),
+        ],
+        plans=[],
+    )
+    holder: dict[str, Any] = {
+        "document": {"run_id": "r1"},
+        "client": SimpleNamespace(snapshot=snapshot),
+        "step_index": 5,
+        "max_step": 0,
+        "follow_latest_step": False,
+        "status_kpi": status,
+        "objective_kpi_value": objective,
+        "violations_kpi_value": violations,
+        "step_result_code": code,
+        "log_lines": [],
+        "last_ws_status": "WebSocket client: not connected",
+    }
+
+    page_module._refresh_view(holder)
+
+    assert holder["step_index"] == 1
+    assert objective.text == "9.5"
+    assert "9.5" in code.content
+    assert page_module._selected_step_result(
+        snapshot, holder["step_index"], holder["follow_latest_step"]
+    ) is snapshot.step_results[1]
+    assert page_module._selected_plan(
+        snapshot, holder["step_index"], holder["follow_latest_step"]
+    ) == {"objective": 9.5}
+
+    plans_only = SimpleNamespace(
+        active_simulation_id=None,
+        errors=[],
+        step_results=[],
+        plans=[{"objective": 3.0}, {"objective": 4.5}],
+    )
+    holder["client"] = SimpleNamespace(snapshot=plans_only)
+    holder["step_index"] = 5
+
+    page_module._refresh_view(holder)
+
+    assert holder["step_index"] == 0
+    assert objective.text == "3"
+    assert code.content == "{}"
+    assert page_module._selected_plan(
+        plans_only, holder["step_index"], holder["follow_latest_step"]
+    ) == {"objective": 3.0}
+
+
+def test_refresh_view_handles_mapping_snapshot_step_results() -> None:
+    """Refresh handles mapping snapshot items, including outcome logging."""
+    objective = _StubLabel("—")
+    status = _StubLabel("IDLE")
+    violations = _StubLabel("0")
+    code = SimpleNamespace(content="{}")
+    snapshot = {
+        "active_simulation_id": "sim-1",
+        "errors": [{"code": "E1"}],
+        "step_results": [
+            {"objective": 4.0, "outcome": "valid_plan"},
+            {
+                "objective": 6.5,
+                "outcome": "valid_plan",
+                "plan": {"objective": 6.5},
+            },
+        ],
+        "plans": [{"plan_id": "p1"}],
+    }
+    holder: dict[str, Any] = {
+        "document": {"run_id": "r1"},
+        "client": SimpleNamespace(snapshot=snapshot),
+        "step_index": 0,
+        "max_step": 0,
+        "follow_latest_step": True,
+        "status_kpi": status,
+        "objective_kpi_value": objective,
+        "violations_kpi_value": violations,
+        "step_result_code": code,
+        "log_lines": [],
+        "last_ws_status": "WebSocket client: not connected",
+        "last_counts": (0, 0, 0, 0),
+    }
+
+    page_module._refresh_view(holder)
+
+    assert status.text == "RUNNING"
+    assert objective.text == "6.5"
+    assert "6.5" in code.content
+    assert holder["log_lines"][-3:] == [
+        "step_result: valid_plan",
+        "schedule_plan: p1",
+        "error: E1",
+    ]
+
+    snapshot["step_results"].append(
+        {
+            "objective": 7.0,
+            "outcome": SimpleNamespace(value="improved_plan"),
+        }
+    )
+    page_module._refresh_view(holder)
+
+    assert objective.text == "7"
+    assert holder["log_lines"][-1] == "step_result: improved_plan"
+    assert page_module._outcome_value({"value": "mapped"}) == "mapped"
+    assert page_module._outcome_value({"value": 0}) == "0"
+    assert page_module._outcome_value({"value": False}) == "False"
+    assert page_module._outcome_value(None) == ""
+    assert page_module._outcome_value({}) == ""
+    assert page_module._outcome_value(SimpleNamespace(value=None)) == ""
+    assert page_module._outcome_value(SimpleNamespace(value=0)) == "0"
+
+    falsy_objective = _StubLabel("—")
+    falsy_status = _StubLabel("IDLE")
+    falsy_violations = _StubLabel("0")
+    falsy_code = SimpleNamespace(content="{}")
+    falsy_snapshot = {
+        "active_simulation_id": None,
+        "errors": [{"code": 0}],
+        "step_results": [{"outcome": 0}],
+        "plans": [{"plan_id": False}],
+    }
+    falsy_holder: dict[str, Any] = {
+        "document": {"run_id": "r2"},
+        "client": SimpleNamespace(snapshot=falsy_snapshot),
+        "step_index": 0,
+        "max_step": 0,
+        "follow_latest_step": True,
+        "status_kpi": falsy_status,
+        "objective_kpi_value": falsy_objective,
+        "violations_kpi_value": falsy_violations,
+        "step_result_code": falsy_code,
+        "log_lines": [],
+        "last_ws_status": "WebSocket client: not connected",
+        "last_counts": (0, 0, 0, 0),
+    }
+
+    page_module._refresh_view(falsy_holder)
+
+    assert falsy_holder["log_lines"][-3:] == [
+        "step_result: 0",
+        "schedule_plan: False",
+        "error: 0",
+    ]
+
+    falsy_snapshot["step_results"].append({"outcome": {"value": "mapped"}})
+    page_module._refresh_view(falsy_holder)
+    assert falsy_holder["log_lines"][-1] == "step_result: mapped"
+
+    falsy_snapshot["step_results"].append({"outcome": {"value": None}})
+    page_module._refresh_view(falsy_holder)
+    assert falsy_holder["log_lines"][-1] == "step_result: "
+
+    falsy_snapshot["step_results"].append({"outcome": None})
+    falsy_snapshot["plans"].append({"plan_id": None})
+    falsy_snapshot["errors"].append({"code": None})
+    page_module._refresh_view(falsy_holder)
+    assert falsy_holder["log_lines"][-3:] == [
+        "step_result: ",
+        "schedule_plan: ",
+        "error: ",
+    ]
+
+
+def test_on_step_change_refreshes_objective_kpi_immediately() -> None:
+    """Scrubbing updates the Objective KPI synchronously before timer ticks."""
+    objective = _StubLabel("—")
+    status = _StubLabel("IDLE")
+    violations = _StubLabel("0")
+    snapshot = SimpleNamespace(
+        active_simulation_id="sim-1",
+        errors=[],
+        step_results=[
+            SimpleNamespace(objective=12.5),
+            SimpleNamespace(objective_value=42.0),
+        ],
+    )
+    holder: dict[str, Any] = {
+        "step_index": 1,
+        "max_step": 1,
+        "follow_latest_step": True,
+        "status_kpi": status,
+        "objective_kpi_value": objective,
+        "violations_kpi_value": violations,
+        "step_label": _StubLabel("t=1"),
+        "step_kpi_value": _StubLabel("1 / 1"),
+        "client": SimpleNamespace(snapshot=snapshot),
+    }
+
+    page_module._on_step_change(holder, SimpleNamespace(value=0))
+
+    assert holder["step_index"] == 0
+    assert holder["follow_latest_step"] is False
+    assert status.text == "RUNNING"
+    assert objective.text == "12.5"
+    assert holder["step_label"].text == "t=0"
+    assert holder["step_kpi_value"].text == "0 / 1"
+
+
 def test_step_scrub_follow_toggle() -> None:
     """Scrubbing to the latest step restores follow-latest behavior."""
     holder = {"step_index": 0, "max_step": 2, "follow_latest_step": True}
@@ -749,6 +1166,75 @@ async def test_run_button_starts_simulation_and_updates_status(
         element for element in _descendants(user) if getattr(element, "text", None) == "RUNNING"
     )
     assert status_label.text == "RUNNING"
+
+
+async def test_objective_kpi_tracks_selected_step_result(
+    user, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run state and scrubbed objectives drive the Status and Objective KPIs."""
+
+    class _ObjectiveWsClient:
+        def __init__(self, url: str) -> None:
+            self.url = url
+            self.snapshot = ClientSnapshot(
+                handshake=SimpleNamespace(
+                    contract_version="1",
+                    supported_commands=("start_simulation",),
+                )
+            )
+            self.start_calls = 0
+
+        async def connect(self) -> None:
+            pass
+
+        async def start_simulation(self, scenario: Any) -> None:
+            self.start_calls += 1
+            self.snapshot.active_simulation_id = scenario.payload.simulation_id
+
+    created: list[_ObjectiveWsClient] = []
+
+    def factory(url: str) -> _ObjectiveWsClient:
+        client = _ObjectiveWsClient(url)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(page_module, "WsClient", factory)
+    await user.open("/")
+    assert _kpi_value(user, "Status") == "IDLE"
+    assert _kpi_value(user, "Objective") == "—"
+
+    _click_button(user, "Connect")
+    await _wait_until(lambda: created and created[0].snapshot.handshake is not None)
+    assert _kpi_value(user, "Status") == "IDLE"
+    assert _kpi_value(user, "Objective") == "—"
+
+    _click_button(user, "Run")
+    await _wait_until(lambda: created[0].start_calls == 1)
+    await _wait_until(lambda: _kpi_value(user, "Status") == "RUNNING")
+    assert _kpi_value(user, "Objective") == "—"
+
+    snapshot = created[0].snapshot
+    snapshot.step_results.extend(
+        [
+            SimpleNamespace(
+                metrics=SimpleNamespace(objective_value=12.5),
+                outcome="valid_plan",
+            ),
+            SimpleNamespace(objective_value=42.0, outcome="valid_plan"),
+        ]
+    )
+    slider = next(iter(user.find(Slider).elements))
+    await _wait_until(lambda: slider.max == 1)
+    await _wait_until(lambda: _kpi_value(user, "Objective") == "42")
+    assert _kpi_value(user, "Status") == "RUNNING"
+
+    slider.value = 0
+    await _wait_until(lambda: _kpi_value(user, "Objective") == "12.5")
+    slider.value = 1
+    await _wait_until(lambda: _kpi_value(user, "Objective") == "42")
+
+    snapshot.cancelled = True
+    await _wait_until(lambda: _kpi_value(user, "Status") == "IDLE")
 
 
 async def test_load_and_format_trigger_full_refresh(user) -> None:
