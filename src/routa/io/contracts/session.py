@@ -45,6 +45,7 @@ ServerKind = Literal[
     "schedule_plan",
     "audit_record",
     "cancelled",
+    "completed",
 ]
 SupportedCommand = Literal["start_simulation", "inject_event", "cancel"]
 
@@ -364,6 +365,18 @@ class CancelledDTO(ContractModel):
     simulation_id: NonEmptyStr
 
 
+class CompletedDTO(ContractModel):
+    """Server payload acknowledging a successfully completed simulation.
+
+    Parameters
+    ----------
+    simulation_id : str
+        Identifier of the completed simulation.
+    """
+
+    simulation_id: NonEmptyStr
+
+
 ClientPayload = Union[
     EmptyPayload,
     StartSimulationPayload,
@@ -378,6 +391,7 @@ ServerPayload = Union[
     SchedulePlanDTO,
     AuditRecordDTO,
     CancelledDTO,
+    CompletedDTO,
 ]
 
 _CLIENT_PAYLOAD_MODELS = {
@@ -394,6 +408,7 @@ _SERVER_PAYLOAD_MODELS = {
     "schedule_plan": SchedulePlanDTO,
     "audit_record": AuditRecordDTO,
     "cancelled": CancelledDTO,
+    "completed": CompletedDTO,
 }
 
 
@@ -513,6 +528,7 @@ __all__ = [
     "ClientEnvelope",
     "CancelPayload",
     "CancelledDTO",
+    "CompletedDTO",
     "EmptyPayload",
     "EventValue",
     "HandshakeResponsePayload",

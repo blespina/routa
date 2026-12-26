@@ -943,7 +943,7 @@ def test_on_step_change_refreshes_objective_kpi_immediately() -> None:
         "objective_kpi_value": objective,
         "violations_kpi_value": violations,
         "step_label": _StubLabel("t=1"),
-        "step_kpi_value": _StubLabel("1 / 1"),
+        "step_kpi_value": _StubLabel("2 / 2"),
         "client": SimpleNamespace(snapshot=snapshot),
     }
 
@@ -954,7 +954,38 @@ def test_on_step_change_refreshes_objective_kpi_immediately() -> None:
     assert status.text == "RUNNING"
     assert objective.text == "12.5"
     assert holder["step_label"].text == "t=0"
-    assert holder["step_kpi_value"].text == "0 / 1"
+    assert holder["step_kpi_value"].text == "1 / 2"
+
+
+def test_update_kpis_resolves_objective_from_audit() -> None:
+    """Objective resolves from audit record statistics when steps/plans lack objective."""
+    objective = _StubLabel("—")
+    status = _StubLabel("IDLE")
+    violations = _StubLabel("0")
+    audit = SimpleNamespace(
+        runtime=SimpleNamespace(
+            statistics=[
+                SimpleNamespace(name="objective_value", value=88.5)
+            ]
+        )
+    )
+    snapshot = {
+        "active_simulation_id": None,
+        "errors": [],
+        "step_results": [],
+        "plans": [],
+        "audits": [audit],
+    }
+    holder: dict[str, Any] = {
+        "step_index": 0,
+        "max_step": 0,
+        "follow_latest_step": True,
+        "status_kpi": status,
+        "objective_kpi_value": objective,
+        "violations_kpi_value": violations,
+    }
+    page_module._update_kpis(holder, snapshot)
+    assert objective.text == "88.5"
 
 
 def test_step_scrub_follow_toggle() -> None:

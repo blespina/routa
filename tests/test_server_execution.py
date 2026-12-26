@@ -137,8 +137,9 @@ def test_worker_thread_keeps_event_loop_responsive(
             "step_result",
             "schedule_plan",
             "audit_record",
+            "completed",
         ]
-        assert [frame.sequence for frame in frames] == list(range(1, 7))
+        assert [frame.sequence for frame in frames] == list(range(1, 8))
         assert all(
             frame.correlation_id == "start-1" for frame in frames
         )
@@ -213,11 +214,12 @@ def test_server_execution_writes_no_files(
         await router.handle_text(_start(payload_factory, epochs=(0.0,)))
         await session.wait_for_run()
         frames = _drain(session)
-        assert len(frames) == 3
+        assert len(frames) == 4
         assert [frame.kind for frame in frames] == [
             "step_result",
             "schedule_plan",
             "audit_record",
+            "completed",
         ]
 
     asyncio.run(scenario())

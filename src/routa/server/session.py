@@ -13,7 +13,7 @@ from routa.schemas.instance import RoutingInstance
 from routa.schemas.solution import RoutingSolution, SolverConfig
 from routa.server.envelope import EnvelopeFactory
 from routa.server.errors import ServerErrorCode, make_validation_error
-from routa.server.protocol import CancelledDTO, ServerEnvelope
+from routa.server.protocol import CancelledDTO, CompletedDTO, ServerEnvelope
 from routa.server.sink import WebSocketSink, enqueue_threadsafe
 from routa.solvers.base import BaseSolver
 from routa.solvers.greedy_then_exact_solver import GreedyThenExactSolver
@@ -108,7 +108,7 @@ def _execute_run(
     epochs: tuple[float, ...],
     solver_factory: Callable[[], BaseSolver],
     envelopes: EnvelopeFactory,
-) -> None:
+) -> bool:
     """Execute one runner pipeline in a worker thread.
 
     Cancellation is checked between epoch solves; a CPU-bound solve already in
@@ -126,6 +126,11 @@ def _execute_run(
         Factory producing the fixed solver pipeline for this run.
     envelopes : EnvelopeFactory
         Shared per-connection envelope factory.
+
+    Returns
+    -------
+    bool
+        True if the run completed all epochs successfully, False otherwise.
     """
     sink = WebSocketSink(handle, envelopes)
     solver = _CancellableSolver(solver_factory(), handle.cancel_event)
@@ -138,23 +143,23 @@ def _execute_run(
     try:
         runner.run(spec, sink)
     except _RunCancelled:
-        pass
+        return False
     except Exception:
         error = make_validation_error(ServerErrorCode.INTERNAL_ERROR)
         for envelope in envelopes.build_validation_pair(
             error, correlation_id=handle.correlation_id
         ):
             enqueue_threadsafe(handle, envelope)
+        return False
     if handle.cancel_event.is_set():
-        handle.cancelled_emitted = True
-        envelope = envelopes.build(
-            "cancelled",
-            CancelledDTO(simulation_id=handle.simulation_id),
-            correlation_id=(
-                handle.cancel_correlation_id or handle.correlation_id
-            ),
-        )
-        enqueue_threadsafe(handle, envelope)
+        return False
+    envelope = envelopes.build(
+        "completed",
+        CompletedDTO(simulation_id=handle.simulation_id),
+        correlation_id=handle.correlation_id,
+    )
+    enqueue_threadsafe(handle, envelope)
+    return True
 
 
 class Session:

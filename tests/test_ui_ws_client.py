@@ -165,8 +165,9 @@ def test_ws_client_start_simulation_requires_handshake() -> None:
 
 
 async def _handshake_and_start() -> None:
-    """Exercise handshake, start_simulation frames, and concurrent start."""
-    async with serving(port=0, solver_factory=FakeSolver) as server:
+    """Exercise handshake, start_simulation frames, concurrent start, and completion."""
+    blocking = BlockingSolver()
+    async with serving(port=0, solver_factory=lambda: blocking) as server:
         port = server.sockets[0].getsockname()[1]
         uri = f"ws://127.0.0.1:{port}"
         client = WsClient(uri)
@@ -174,15 +175,20 @@ async def _handshake_and_start() -> None:
         snapshot = client.snapshot
         assert snapshot.handshake is not None
         assert snapshot.supported_commands == SUPPORTED_COMMANDS
-        scenario = _scenario(epochs=[0.0])
+        scenario = _scenario(epochs=[0.0, 1.0])
         await client.start_simulation(scenario)
-        assert snapshot.active_simulation_id == "sim-1"
         deadline = time.monotonic() + 5.0
-        while not snapshot.plans and time.monotonic() < deadline:
+        while not blocking.entered.is_set() and time.monotonic() < deadline:
             await asyncio.sleep(0.01)
-        assert snapshot.plans
+        assert blocking.entered.is_set()
+        assert snapshot.active_simulation_id == "sim-1"
         with pytest.raises(RuntimeError):
             await client.start_simulation(_scenario())
+        blocking.gate.set()
+        deadline = time.monotonic() + 5.0
+        while snapshot.active_simulation_id is not None and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert snapshot.active_simulation_id is None
         await client.disconnect()
 
 

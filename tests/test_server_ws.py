@@ -163,17 +163,19 @@ def test_websocket_end_to_end_results_cancel_and_validation_pairs(
                 await websocket.send(
                     _start(payload_factory, message_id="start-fast")
                 )
-                first_run = [await receive() for _ in range(3)]
+                first_run = [await receive() for _ in range(4)]
                 assert [frame.kind for frame in first_run] == [
                     "step_result",
                     "schedule_plan",
                     "audit_record",
+                    "completed",
                 ]
                 assert all(
                     frame.correlation_id == "start-fast"
                     for frame in first_run
                 )
                 assert first_run[0].payload.outcome.value == "valid_plan"
+                assert first_run[3].payload.simulation_id == "sim-1"
 
                 await asyncio.sleep(0.05)
                 controller.block = True

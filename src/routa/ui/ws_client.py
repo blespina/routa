@@ -334,6 +334,9 @@ class WsClient:
             self._snapshot.cancelled = True
             self._snapshot.active_simulation_id = None
             self._active_simulation_id = None
+        elif kind == "completed":
+            self._snapshot.active_simulation_id = None
+            self._active_simulation_id = None
 
     def _add_error_pair(
         self,

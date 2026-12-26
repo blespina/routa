@@ -13,6 +13,7 @@ from routa.server.protocol import (
     CancelledDTO,
     CancelPayload,
     ClientEnvelope,
+    CompletedDTO,
     EmptyPayload,
     HandshakeResponsePayload,
     InjectEventPayload,
@@ -26,6 +27,7 @@ from routa.server.sink import WebSocketSink
 __all__ = [
     "CancelPayload",
     "CancelledDTO",
+    "CompletedDTO",
     "ClientEnvelope",
     "EmptyPayload",
     "EnvelopeFactory",

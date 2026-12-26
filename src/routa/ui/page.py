@@ -11,7 +11,7 @@ import numbers
 from collections.abc import Mapping
 from contextlib import contextmanager
 from decimal import Decimal
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from nicegui import ui
 
@@ -668,24 +668,33 @@ def _on_step_change(holder: dict[str, Any], event: Any) -> None:
         index = 0
     holder["step_index"] = index
     holder["follow_latest_step"] = index >= int(holder.get("max_step", 0))
-    _set_step_texts(holder, index)
-    _update_hero_chart(holder)
     client = holder.get("client")
     snapshot = getattr(client, "snapshot", None) if client is not None else None
+    step_results = _snapshot_items(snapshot, "step_results")
+    total_steps = len(step_results)
+    _set_step_texts(holder, index, total_steps)
+    _update_hero_chart(holder)
     _update_kpis(holder, snapshot)
     _update_step_result_diagnostic(holder)
 
 
-def _set_step_texts(holder: dict[str, Any], index: int) -> None:
+def _set_step_texts(
+    holder: dict[str, Any], index: int, total_steps: Optional[int] = None
+) -> None:
     """Update the scrub readouts for ``t = index``."""
     max_step = int(holder.get("max_step", 0))
+    if total_steps is None:
+        total_steps = max_step + 1 if max_step > 0 or holder.get("max_step_has_items", True) else 0
     text = f"t={index}"
     step_label = holder.get("step_label")
     if step_label is not None:
         step_label.set_text(text)
     step_kpi = holder.get("step_kpi_value")
     if step_kpi is not None:
-        step_kpi.set_text(f"{index} / {max_step}")
+        if total_steps == 0:
+            step_kpi.set_text("0 / 0")
+        else:
+            step_kpi.set_text(f"{index + 1} / {total_steps}")
 
 
 def _refresh_view(holder: dict[str, Any]) -> None:
@@ -783,6 +792,10 @@ def _update_kpis(holder: dict[str, Any], snapshot: Any) -> None:
             objective = _numeric_objective(
                 _selected_plan(snapshot, index, follow_latest)
             )
+        if objective is None:
+            objective = _numeric_objective_from_audit(
+                _selected_audit(snapshot, index, follow_latest)
+            )
         objective_text = f"{objective:g}" if objective is not None else "—"
         if objective_val.text != objective_text:
             objective_val.set_text(objective_text)
@@ -807,7 +820,8 @@ def _update_kpis(holder: dict[str, Any], snapshot: Any) -> None:
 def _update_step_and_chart(holder: dict[str, Any], snapshot: Any) -> None:
     """Refresh slider bounds, step readouts, chart, and plan caption."""
     step_results = _snapshot_items(snapshot, "step_results")
-    max_step = max(0, len(step_results) - 1)
+    total_steps = len(step_results)
+    max_step = max(0, total_steps - 1)
     if holder.get("follow_latest_step", True):
         step_index = max_step
     else:
@@ -824,7 +838,7 @@ def _update_step_and_chart(holder: dict[str, Any], snapshot: Any) -> None:
                 slider.value = step_index
         finally:
             holder["updating_slider"] = False
-    _set_step_texts(holder, step_index)
+    _set_step_texts(holder, step_index, total_steps)
     _update_hero_chart(holder)
 
 
@@ -854,6 +868,41 @@ def _selected_plan(
         return None
     selected = len(plans) - 1 if follow_latest else index
     return plans[selected] if 0 <= selected < len(plans) else None
+
+
+def _selected_audit(
+    snapshot: Any, index: int, follow_latest: bool
+) -> Any:
+    """Resolve the currently selected cached audit record."""
+    audits = _snapshot_items(snapshot, "audits")
+    if not audits:
+        return None
+    selected = len(audits) - 1 if follow_latest else index
+    if 0 <= selected < len(audits):
+        return audits[selected]
+    return None
+
+
+def _numeric_objective_from_audit(audit: Any) -> float | None:
+    """Extract an objective value from an audit record's runtime statistics."""
+    runtime = _read_field(audit, "runtime")
+    statistics = _read_field(runtime, "statistics")
+    if statistics:
+        for stat in statistics:
+            name = _read_field(stat, "name")
+            if name in ("objective_value", "objective"):
+                val = _read_field(stat, "value")
+                if isinstance(val, bool) or not isinstance(
+                    val, (numbers.Real, Decimal)
+                ):
+                    continue
+                try:
+                    num = float(val)
+                except (OverflowError, TypeError, ValueError):
+                    continue
+                if math.isfinite(num):
+                    return num
+    return None
 
 
 def _read_field(obj: Any, name: str) -> Any:
