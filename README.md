@@ -11,7 +11,7 @@
 Run the HMI connected to the stateless backend with zero host solver setup:
 
 ```bash
-docker run --rm -p 8080:8080 ghcr.io/<owner>/routa:v1.0.0
+docker run --rm -p 8080:8080 ghcr.io/blespina/routa:v1.0.0
 ```
 
 Open `http://localhost:8080`. The container runs the stateless backend on
