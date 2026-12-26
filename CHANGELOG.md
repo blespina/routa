@@ -40,19 +40,3 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `lint`, `schema`, `schema-check`, `docs-build`, `pdf`, `benchmark`, `ui`,
   `clean`), CI verification, and tag-driven CD release pipeline publishing
   release assets, a container image to GHCR, and a sanitized public mirror.
-
-### Changed
-
-- Renamed the project and package from DRE to Routa.
-- Aligned declared package dependencies and extras with source requirements.
-- Expanded `make clean` to remove Python caches, build artifacts, and LaTeX
-  auxiliary files.
-
-### Fixed
-
-- Populated `objective_value` consistently across all solvers.
-- Validated WebSocket dependencies before spawning the background server
-  daemon.
-- Preserved `scenario.json` load/export round-tripping in the HMI.
-- Made MILP route extraction consistent and surfaced invalid extraction
-  explicitly in benchmark outcomes.
