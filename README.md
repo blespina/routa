@@ -67,6 +67,13 @@ flowchart TD
     subgraph UI [UI / Client Layer]
         CLI[Command Line / Client Interface]
         HMI[NiceGUI HMI<br/>routa ui]
+        WsClient[WsClient / WebSocket Client]
+    end
+
+    subgraph Server [Stateless Server Layer]
+        Router[EnvelopeRouter]
+        Session[Session / RunHandle]
+        Worker[Worker Thread / Runner]
     end
 
     subgraph IO [I/O Layer]
@@ -81,6 +88,11 @@ flowchart TD
     end
 
     CLI -->|Triggers Run & Config| Pydantic
+    HMI -->|Renders scenario & plans| WsClient
+    WsClient -->|WebSocket wire frames| Router
+    Router -->|Validates & routes| Session
+    Session -->|Offloads execution| Worker
+    Worker -->|Emits step, plan, audit, completed| WsClient
     HMI -->|Renders scenario & plans| Exporter
     CLI -->|Requests Data| Loader
     Loader -->|Parsed Instances| Solver
@@ -132,8 +144,8 @@ routa serve start --host 127.0.0.1 --port 8765 --max-size 1048576
 
 Clients complete a strict `schema_handshake`, then send `start_simulation`,
 `inject_event`, or `cancel` envelopes on the server-local protocol. Execution
-is offloaded to a worker thread with bounded outbound queuing and cooperative
-epoch-boundary cancellation. Validation failures emit paired
+is offloaded to a worker thread with bounded outbound queuing, cooperative
+epoch-boundary cancellation, and automatic emission of a `completed` frame upon successful completion of all epochs (resetting active run state and returning client KPI status from `RUNNING` to `IDLE`). Validation failures emit paired
 `validation_error` (server-local) and `public_error` (published) frames.
 No files or database state are written, and event application remains
 deferred. See [`docs/serve.md`](docs/serve.md) for the wire protocol, mapping

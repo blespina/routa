@@ -105,6 +105,7 @@ correlate to `start_simulation`, and `cancelled` correlates to the accepted
 | `schedule_plan` | Published `SchedulePlanDTO`. |
 | `audit_record` | Published `AuditRecordDTO`. |
 | `cancelled` | `{"simulation_id": "sim-1"}`. |
+| `completed` | `{"simulation_id": "sim-1"}`. |
 
 ## Session Flow
 
@@ -120,6 +121,11 @@ sequenceDiagram
     Server-->>Client: step_result
     Server-->>Client: schedule_plan
     Server-->>Client: audit_record
+    Note over Server,Worker: Successful completion of all epochs
+    Worker-->>Server: run finished successfully
+    Server-->>Client: completed
+    Client->>Server: start_simulation (another run)
+    Server->>Worker: asyncio.to_thread(rolling-horizon run)
     Client->>Server: cancel (simulation_id)
     Server->>Worker: set cancel_event
     Worker-->>Server: stop at next epoch boundary
