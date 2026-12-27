@@ -1,0 +1,36 @@
+"""Explicit DTO-to-domain and domain-to-DTO mappers."""
+
+from routa.io.mapping.audit import (
+    audit_record_to_dto,
+    reproducible_audit_digest,
+)
+from routa.io.mapping.errors import (
+    MappingError,
+    public_error,
+    public_error_from_domain_error,
+    public_error_from_infeasible_solve,
+    public_error_from_mapping_failure,
+    public_error_from_validation_error,
+)
+from routa.io.mapping.plan import plan_to_domain, plan_to_dto
+from routa.io.mapping.snapshot import (
+    DomainSimulation,
+    SimulationMetadata,
+    payload_to_domain,
+)
+
+__all__ = [
+    "DomainSimulation",
+    "MappingError",
+    "SimulationMetadata",
+    "audit_record_to_dto",
+    "payload_to_domain",
+    "plan_to_domain",
+    "plan_to_dto",
+    "public_error",
+    "public_error_from_domain_error",
+    "public_error_from_infeasible_solve",
+    "public_error_from_mapping_failure",
+    "public_error_from_validation_error",
+    "reproducible_audit_digest",
+]

@@ -1,0 +1,886 @@
+{
+  "$defs": {
+    "AuditRecordDTO": {
+      "additionalProperties": false,
+      "description": "Audit record with separate reproducible and runtime groups.\n\nParameters\n----------\nreproducible : ReproducibleAuditDTO\n    Inputs and identities that determine the solve and plan.\nruntime : RuntimeObservationDTO\n    Observations that may change between runs without changing identity.",
+      "properties": {
+        "reproducible": {
+          "$ref": "#/$defs/ReproducibleAuditDTO"
+        },
+        "runtime": {
+          "$ref": "#/$defs/RuntimeObservationDTO"
+        }
+      },
+      "required": [
+        "reproducible",
+        "runtime"
+      ],
+      "title": "AuditRecordDTO",
+      "type": "object"
+    },
+    "AuditRecordEnvelopeDTO": {
+      "additionalProperties": false,
+      "description": "Envelope payload variant carrying an audit record.\n\nParameters\n----------\nkind : Literal[\"audit_record\"]\n    Payload discriminator.\npayload : AuditRecordDTO\n    Typed audit record payload.",
+      "properties": {
+        "kind": {
+          "const": "audit_record",
+          "title": "Kind",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/AuditRecordDTO"
+        }
+      },
+      "required": [
+        "kind",
+        "payload"
+      ],
+      "title": "AuditRecordEnvelopeDTO",
+      "type": "object"
+    },
+    "ErrorCategory": {
+      "description": "Stable public error category values.",
+      "enum": [
+        "malformed_message",
+        "domain_rejection",
+        "infeasible_solve",
+        "internal_error"
+      ],
+      "title": "ErrorCategory",
+      "type": "string"
+    },
+    "ErrorCode": {
+      "description": "Stable public error codes independent of human-readable messages.",
+      "enum": [
+        "malformed_json",
+        "schema_violation",
+        "unsupported_contract_version",
+        "duplicate_node_id",
+        "duplicate_vehicle_id",
+        "duplicate_prior_assignment",
+        "node_id_mismatch",
+        "vehicle_id_mismatch",
+        "unknown_depot",
+        "depot_not_depot",
+        "invalid_lock_endpoint",
+        "lock_self_loop",
+        "lock_conflict",
+        "dangling_prior_assignment",
+        "unknown_prior_vehicle",
+        "infeasible_solve",
+        "mapping_failure",
+        "internal_error"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+    },
+    "HostObservationDTO": {
+      "additionalProperties": false,
+      "description": "Host information captured as a runtime observation.\n\nParameters\n----------\nhostname : str\n    Host identifier.\nplatform : str\n    Operating-system or platform description.\npython_version : str\n    Python runtime version.",
+      "properties": {
+        "hostname": {
+          "minLength": 1,
+          "title": "Hostname",
+          "type": "string"
+        },
+        "platform": {
+          "minLength": 1,
+          "title": "Platform",
+          "type": "string"
+        },
+        "python_version": {
+          "minLength": 1,
+          "title": "Python Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hostname",
+        "platform",
+        "python_version"
+      ],
+      "title": "HostObservationDTO",
+      "type": "object"
+    },
+    "LockedArcDTO": {
+      "additionalProperties": false,
+      "description": "Explicit directed locked arc record.\n\nParameters\n----------\nfrom_node_id : int\n    Source node identifier.\nto_node_id : int\n    Destination node identifier.",
+      "properties": {
+        "from_node_id": {
+          "title": "From Node Id",
+          "type": "integer"
+        },
+        "to_node_id": {
+          "title": "To Node Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "from_node_id",
+        "to_node_id"
+      ],
+      "title": "LockedArcDTO",
+      "type": "object"
+    },
+    "NodeDTO": {
+      "additionalProperties": false,
+      "description": "External representation of a depot, customer, or station record.\n\nParameters\n----------\nid : int\n    Stable integer node identifier.\nx : float\n    Cartesian X coordinate.\ny : float\n    Cartesian Y coordinate.\ndemand : float\n    Non-negative demand served at the node.\ntime_window : TimeWindowDTO\n    Service time window in seconds.\nservice_time : float\n    Service duration in seconds.\nnode_kind : NodeKind\n    Contract node kind.\ndeferral_penalty : float\n    Penalty for deferring this node.\nis_mandatory : bool\n    Whether the node must be served.",
+      "properties": {
+        "deferral_penalty": {
+          "minimum": 0.0,
+          "title": "Deferral Penalty",
+          "type": "number"
+        },
+        "demand": {
+          "minimum": 0.0,
+          "title": "Demand",
+          "type": "number"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "is_mandatory": {
+          "title": "Is Mandatory",
+          "type": "boolean"
+        },
+        "node_kind": {
+          "$ref": "#/$defs/NodeKind"
+        },
+        "service_time": {
+          "minimum": 0.0,
+          "title": "Service Time",
+          "type": "number"
+        },
+        "time_window": {
+          "$ref": "#/$defs/TimeWindowDTO"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "x",
+        "y",
+        "demand",
+        "time_window",
+        "service_time",
+        "node_kind",
+        "deferral_penalty",
+        "is_mandatory"
+      ],
+      "title": "NodeDTO",
+      "type": "object"
+    },
+    "NodeKind": {
+      "description": "External node kind values; independent of domain node enum types.",
+      "enum": [
+        "depot",
+        "customer",
+        "station"
+      ],
+      "title": "NodeKind",
+      "type": "string"
+    },
+    "ParameterDTO": {
+      "additionalProperties": false,
+      "description": "Typed solver parameter entry for transport.\n\nParameters\n----------\nname : str\n    Parameter name.\nvalue : ParameterValue\n    Immutable JSON-compatible parameter value. ``null`` represents a value\n    the domain explicitly supports as unbounded, not an unknown value.",
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/ParameterValue"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "title": "ParameterDTO",
+      "type": "object"
+    },
+    "ParameterValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/ParameterValue"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "PriorAssignmentDTO": {
+      "additionalProperties": false,
+      "description": "Explicit stop-to-prior-vehicle assignment record.\n\nParameters\n----------\nstop_id : int\n    Customer/stop node identifier.\nvehicle_id : int\n    Previously assigned vehicle identifier.",
+      "properties": {
+        "stop_id": {
+          "title": "Stop Id",
+          "type": "integer"
+        },
+        "vehicle_id": {
+          "title": "Vehicle Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "stop_id",
+        "vehicle_id"
+      ],
+      "title": "PriorAssignmentDTO",
+      "type": "object"
+    },
+    "PublicErrorDTO": {
+      "additionalProperties": false,
+      "description": "Stable public error payload without raw internal exception details.\n\nParameters\n----------\ncategory : ErrorCategory\n    Coarse public failure category.\ncode : ErrorCode\n    Stable machine-readable code.\nmessage : str\n    Human-readable public explanation; may change independently of codes.",
+      "properties": {
+        "category": {
+          "$ref": "#/$defs/ErrorCategory"
+        },
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "code",
+        "message"
+      ],
+      "title": "PublicErrorDTO",
+      "type": "object"
+    },
+    "PublicErrorEnvelopeDTO": {
+      "additionalProperties": false,
+      "description": "Envelope payload variant carrying a public error.\n\nParameters\n----------\nkind : Literal[\"public_error\"]\n    Payload discriminator.\npayload : PublicErrorDTO\n    Typed public error payload.",
+      "properties": {
+        "kind": {
+          "const": "public_error",
+          "title": "Kind",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/PublicErrorDTO"
+        }
+      },
+      "required": [
+        "kind",
+        "payload"
+      ],
+      "title": "PublicErrorEnvelopeDTO",
+      "type": "object"
+    },
+    "ReproducibleAuditDTO": {
+      "additionalProperties": false,
+      "description": "Inputs and identities that determine a solve.\n\nParameters\n----------\ncontract_version : ContractVersion\n    Contract version used for the solve.\nsimulation_id : str\n    Simulation identifier.\ninput_digest : str\n    Canonical digest of the full simulation payload.\nsolver : SolverIdentityDTO\n    Solver and configuration identity.\nseed : int\n    Deterministic random seed used by the solve.",
+      "properties": {
+        "contract_version": {
+          "const": "1",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "input_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Digest",
+          "type": "string"
+        },
+        "seed": {
+          "title": "Seed",
+          "type": "integer"
+        },
+        "simulation_id": {
+          "minLength": 1,
+          "title": "Simulation Id",
+          "type": "string"
+        },
+        "solver": {
+          "$ref": "#/$defs/SolverIdentityDTO"
+        }
+      },
+      "required": [
+        "contract_version",
+        "simulation_id",
+        "input_digest",
+        "solver",
+        "seed"
+      ],
+      "title": "ReproducibleAuditDTO",
+      "type": "object"
+    },
+    "RouteDTO": {
+      "additionalProperties": false,
+      "description": "One vehicle's ordered route and aligned timing arrays.\n\nParameters\n----------\nvehicle_id : int\n    Vehicle identifier.\nstops : tuple[int, ...]\n    Ordered node identifiers visited, including depot endpoints.\narrival_times : tuple[float, ...]\n    Arrival times in seconds aligned by position with ``stops``.\ndeparture_times : tuple[float, ...]\n    Departure times in seconds aligned by position with ``stops``.",
+      "properties": {
+        "arrival_times": {
+          "items": {
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "title": "Arrival Times",
+          "type": "array"
+        },
+        "departure_times": {
+          "items": {
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "title": "Departure Times",
+          "type": "array"
+        },
+        "stops": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Stops",
+          "type": "array"
+        },
+        "vehicle_id": {
+          "title": "Vehicle Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "vehicle_id",
+        "stops",
+        "arrival_times",
+        "departure_times"
+      ],
+      "title": "RouteDTO",
+      "type": "object"
+    },
+    "RuntimeObservationDTO": {
+      "additionalProperties": false,
+      "description": "Runtime observations that must not affect plan or audit identity.\n\nParameters\n----------\nwall_clock_seconds : float\n    Non-negative wall-clock duration in seconds.\nhost : HostObservationDTO\n    Execution host information.\nstatistics : tuple[RuntimeStatisticDTO, ...]\n    Unordered named execution observations.",
+      "properties": {
+        "host": {
+          "$ref": "#/$defs/HostObservationDTO"
+        },
+        "statistics": {
+          "items": {
+            "$ref": "#/$defs/RuntimeStatisticDTO"
+          },
+          "title": "Statistics",
+          "type": "array"
+        },
+        "wall_clock_seconds": {
+          "minimum": 0.0,
+          "title": "Wall Clock Seconds",
+          "type": "number"
+        }
+      },
+      "required": [
+        "wall_clock_seconds",
+        "host",
+        "statistics"
+      ],
+      "title": "RuntimeObservationDTO",
+      "type": "object"
+    },
+    "RuntimeStatisticDTO": {
+      "additionalProperties": false,
+      "description": "Typed execution statistic recorded at runtime.\n\nParameters\n----------\nname : str\n    Statistic name.\nvalue : RuntimeStatisticValue\n    Scalar observation value.",
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "title": "RuntimeStatisticDTO",
+      "type": "object"
+    },
+    "SchedulePlanDTO": {
+      "additionalProperties": false,
+      "description": "Versioned external schedule plan without solver diagnostics.\n\nParameters\n----------\ncontract_version : ContractVersion\n    Transport contract version.\nsimulation_id : str\n    Simulation identifier owning the plan.\nplan_id : str\n    Content-addressed plan identity.\nroutes : tuple[RouteDTO, ...]\n    Unordered vehicle route assignments.\ndeferred_customers : tuple[int, ...]\n    Unordered deferred customer identifiers.",
+      "properties": {
+        "contract_version": {
+          "const": "1",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "deferred_customers": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Deferred Customers",
+          "type": "array"
+        },
+        "plan_id": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Plan Id",
+          "type": "string"
+        },
+        "routes": {
+          "items": {
+            "$ref": "#/$defs/RouteDTO"
+          },
+          "title": "Routes",
+          "type": "array"
+        },
+        "simulation_id": {
+          "minLength": 1,
+          "title": "Simulation Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "contract_version",
+        "simulation_id",
+        "plan_id",
+        "routes",
+        "deferred_customers"
+      ],
+      "title": "SchedulePlanDTO",
+      "type": "object"
+    },
+    "SchedulePlanEnvelopeDTO": {
+      "additionalProperties": false,
+      "description": "Envelope payload variant carrying a schedule plan.\n\nParameters\n----------\nkind : Literal[\"schedule_plan\"]\n    Payload discriminator.\npayload : SchedulePlanDTO\n    Typed schedule plan payload.",
+      "properties": {
+        "kind": {
+          "const": "schedule_plan",
+          "title": "Kind",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/SchedulePlanDTO"
+        }
+      },
+      "required": [
+        "kind",
+        "payload"
+      ],
+      "title": "SchedulePlanEnvelopeDTO",
+      "type": "object"
+    },
+    "SimulationPayloadDTO": {
+      "additionalProperties": false,
+      "description": "Versioned external snapshot simulation payload.\n\nParameters\n----------\ncontract_version : ContractVersion\n    Transport contract version.\nsimulation_id : str\n    Stable simulation identifier.\nnodes : tuple[NodeDTO, ...]\n    Unordered node records with explicit IDs.\nvehicles : tuple[VehicleDTO, ...]\n    Unordered vehicle records with explicit IDs.\nlocked_arcs : tuple[LockedArcDTO, ...]\n    Unordered locked arc records.\ntime_horizon : float\n    Planning time horizon in seconds.\nreassignment_weight : float\n    Reassignment churn penalty weight.\nprior_assignments : tuple[PriorAssignmentDTO, ...]\n    Unordered prior stop assignments.\nsolver_config : SolverConfigDTO\n    Solver configuration.",
+      "properties": {
+        "contract_version": {
+          "const": "1",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "locked_arcs": {
+          "items": {
+            "$ref": "#/$defs/LockedArcDTO"
+          },
+          "title": "Locked Arcs",
+          "type": "array"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/NodeDTO"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "prior_assignments": {
+          "items": {
+            "$ref": "#/$defs/PriorAssignmentDTO"
+          },
+          "title": "Prior Assignments",
+          "type": "array"
+        },
+        "reassignment_weight": {
+          "minimum": 0.0,
+          "title": "Reassignment Weight",
+          "type": "number"
+        },
+        "simulation_id": {
+          "minLength": 1,
+          "title": "Simulation Id",
+          "type": "string"
+        },
+        "solver_config": {
+          "$ref": "#/$defs/SolverConfigDTO"
+        },
+        "time_horizon": {
+          "minimum": 0.0,
+          "title": "Time Horizon",
+          "type": "number"
+        },
+        "vehicles": {
+          "items": {
+            "$ref": "#/$defs/VehicleDTO"
+          },
+          "title": "Vehicles",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract_version",
+        "simulation_id",
+        "nodes",
+        "vehicles",
+        "locked_arcs",
+        "time_horizon",
+        "reassignment_weight",
+        "prior_assignments",
+        "solver_config"
+      ],
+      "title": "SimulationPayloadDTO",
+      "type": "object"
+    },
+    "SimulationPayloadEnvelopeDTO": {
+      "additionalProperties": false,
+      "description": "Envelope payload variant carrying a simulation payload.\n\nParameters\n----------\nkind : Literal[\"simulation_payload\"]\n    Payload discriminator.\npayload : SimulationPayloadDTO\n    Typed simulation payload.",
+      "properties": {
+        "kind": {
+          "const": "simulation_payload",
+          "title": "Kind",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/SimulationPayloadDTO"
+        }
+      },
+      "required": [
+        "kind",
+        "payload"
+      ],
+      "title": "SimulationPayloadEnvelopeDTO",
+      "type": "object"
+    },
+    "SolverConfigDTO": {
+      "additionalProperties": false,
+      "description": "Transport representation of solver configuration.\n\nParameters\n----------\nmax_iterations : int\n    Maximum solver iteration count.\ntime_limit : float\n    Solver wall-clock time limit in seconds.\nrandom_seed : int\n    Deterministic random seed.\nmip_rel_gap : float\n    Exact-solver relative MIP gap tolerance.\nalgorithm_params : tuple[ParameterDTO, ...]\n    Explicit solver parameter records.",
+      "properties": {
+        "algorithm_params": {
+          "items": {
+            "$ref": "#/$defs/ParameterDTO"
+          },
+          "title": "Algorithm Params",
+          "type": "array"
+        },
+        "max_iterations": {
+          "minimum": 0,
+          "title": "Max Iterations",
+          "type": "integer"
+        },
+        "mip_rel_gap": {
+          "minimum": 0.0,
+          "title": "Mip Rel Gap",
+          "type": "number"
+        },
+        "random_seed": {
+          "title": "Random Seed",
+          "type": "integer"
+        },
+        "time_limit": {
+          "minimum": 0.0,
+          "title": "Time Limit",
+          "type": "number"
+        }
+      },
+      "required": [
+        "max_iterations",
+        "time_limit",
+        "random_seed",
+        "mip_rel_gap",
+        "algorithm_params"
+      ],
+      "title": "SolverConfigDTO",
+      "type": "object"
+    },
+    "SolverIdentityDTO": {
+      "additionalProperties": false,
+      "description": "Reproducible solver identity and configuration digest.\n\nParameters\n----------\nname : str\n    Solver implementation name.\nconfig_digest : str\n    Canonical digest of the solver configuration.",
+      "properties": {
+        "config_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Config Digest",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "config_digest"
+      ],
+      "title": "SolverIdentityDTO",
+      "type": "object"
+    },
+    "StepOutcome": {
+      "description": "Public outcome categories for a simulation step.",
+      "enum": [
+        "malformed_input",
+        "domain_rejected",
+        "infeasible",
+        "valid_plan",
+        "internal_error"
+      ],
+      "title": "StepOutcome",
+      "type": "string"
+    },
+    "StepResultDTO": {
+      "additionalProperties": false,
+      "description": "Discriminated outcome of one simulation snapshot step.\n\nParameters\n----------\ncontract_version : ContractVersion\n    Transport contract version.\noutcome : StepOutcome\n    Explicit outcome category distinguishing malformed input, domain\n    rejection, infeasible solve, valid plan, and internal errors.\nplan : SchedulePlanDTO | None\n    Schedule plan when one was produced; explicit ``null`` otherwise.\nerror : PublicErrorDTO | None\n    Public error when the step did not produce a valid plan; explicit\n    ``null`` otherwise.",
+      "properties": {
+        "contract_version": {
+          "const": "1",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublicErrorDTO"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "$ref": "#/$defs/StepOutcome"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SchedulePlanDTO"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contract_version",
+        "outcome",
+        "plan",
+        "error"
+      ],
+      "title": "StepResultDTO",
+      "type": "object"
+    },
+    "StepResultEnvelopeDTO": {
+      "additionalProperties": false,
+      "description": "Envelope payload variant carrying a step result.\n\nParameters\n----------\nkind : Literal[\"step_result\"]\n    Payload discriminator.\npayload : StepResultDTO\n    Typed step result payload.",
+      "properties": {
+        "kind": {
+          "const": "step_result",
+          "title": "Kind",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/StepResultDTO"
+        }
+      },
+      "required": [
+        "kind",
+        "payload"
+      ],
+      "title": "StepResultEnvelopeDTO",
+      "type": "object"
+    },
+    "TimeWindowDTO": {
+      "additionalProperties": false,
+      "description": "Closed time window with second-based absolute times.\n\nParameters\n----------\nearliest : float\n    Earliest permitted service start time in seconds.\nlatest : float\n    Latest permitted service start time in seconds.",
+      "properties": {
+        "earliest": {
+          "minimum": 0.0,
+          "title": "Earliest",
+          "type": "number"
+        },
+        "latest": {
+          "minimum": 0.0,
+          "title": "Latest",
+          "type": "number"
+        }
+      },
+      "required": [
+        "earliest",
+        "latest"
+      ],
+      "title": "TimeWindowDTO",
+      "type": "object"
+    },
+    "VehicleDTO": {
+      "additionalProperties": false,
+      "description": "External representation of a vehicle fleet record.\n\nParameters\n----------\nid : int\n    Stable integer vehicle identifier.\ncapacity : float\n    Maximum payload capacity.\ndepot_id : int\n    Identifier of the vehicle's home depot node.\nmax_route_duration : float\n    Maximum route duration in seconds.\nresource_min : float\n    Minimum permitted remaining resource level.\nresource_max : float\n    Initial and maximum resource level.\ntime_cost_rate : float\n    Time-proportional operating cost rate.\ntime_proportional_resource_rate : float\n    Time-proportional resource consumption rate.",
+      "properties": {
+        "capacity": {
+          "minimum": 0.0,
+          "title": "Capacity",
+          "type": "number"
+        },
+        "depot_id": {
+          "title": "Depot Id",
+          "type": "integer"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "max_route_duration": {
+          "minimum": 0.0,
+          "title": "Max Route Duration",
+          "type": "number"
+        },
+        "resource_max": {
+          "minimum": 0.0,
+          "title": "Resource Max",
+          "type": "number"
+        },
+        "resource_min": {
+          "minimum": 0.0,
+          "title": "Resource Min",
+          "type": "number"
+        },
+        "time_cost_rate": {
+          "minimum": 0.0,
+          "title": "Time Cost Rate",
+          "type": "number"
+        },
+        "time_proportional_resource_rate": {
+          "minimum": 0.0,
+          "title": "Time Proportional Resource Rate",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "capacity",
+        "depot_id",
+        "max_route_duration",
+        "resource_min",
+        "resource_max",
+        "time_cost_rate",
+        "time_proportional_resource_rate"
+      ],
+      "title": "VehicleDTO",
+      "type": "object"
+    },
+    "WsEnvelope": {
+      "additionalProperties": false,
+      "description": "Typed transport envelope for streamed messages.\n\nParameters\n----------\ncontract_version : ContractVersion\n    Envelope contract version.\nmessage_id : str\n    Stable message identifier.\ncorrelation_id : str | None\n    Correlation identifier, or explicit ``null`` for no correlation.\nsequence : int\n    Non-negative sender sequence number.\npayload : EnvelopePayloadDTO\n    Discriminated typed payload variant.",
+      "properties": {
+        "contract_version": {
+          "const": "1",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "correlation_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Correlation Id"
+        },
+        "message_id": {
+          "minLength": 1,
+          "title": "Message Id",
+          "type": "string"
+        },
+        "payload": {
+          "discriminator": {
+            "mapping": {
+              "audit_record": "#/$defs/AuditRecordEnvelopeDTO",
+              "public_error": "#/$defs/PublicErrorEnvelopeDTO",
+              "schedule_plan": "#/$defs/SchedulePlanEnvelopeDTO",
+              "simulation_payload": "#/$defs/SimulationPayloadEnvelopeDTO",
+              "step_result": "#/$defs/StepResultEnvelopeDTO"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SimulationPayloadEnvelopeDTO"
+            },
+            {
+              "$ref": "#/$defs/SchedulePlanEnvelopeDTO"
+            },
+            {
+              "$ref": "#/$defs/StepResultEnvelopeDTO"
+            },
+            {
+              "$ref": "#/$defs/AuditRecordEnvelopeDTO"
+            },
+            {
+              "$ref": "#/$defs/PublicErrorEnvelopeDTO"
+            }
+          ],
+          "title": "Payload"
+        },
+        "sequence": {
+          "minimum": 0,
+          "title": "Sequence",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "contract_version",
+        "message_id",
+        "correlation_id",
+        "sequence",
+        "payload"
+      ],
+      "title": "WsEnvelope",
+      "type": "object"
+    }
+  },
+  "$id": "https://routa.local/schemas/transport-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Published structural contracts for snapshot simulation payloads, schedule plans, step results, audit records, public errors, and typed WebSocket envelopes.",
+  "title": "Routa transport contracts version 1"
+}
