@@ -2,14 +2,16 @@
 # Routa Continuous Integration (.github/workflows/ci.yml)
 #
 # Runs `make verify` (ruff, pytest, schema-check) and builds the container
-# image on pushes targeting `develop` and `main`. Fast feedback only — no
-# LaTeX or release steps.
+# image on pushes and pull requests targeting `develop` and `main`.
+# Fast feedback only — no LaTeX or release steps.
 # ==============================================================================
 
 name: CI
 
 on:
   push:
+    branches: [develop, main]
+  pull_request:
     branches: [develop, main]
 
 jobs:
