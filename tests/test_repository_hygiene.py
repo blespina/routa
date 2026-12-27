@@ -366,6 +366,25 @@ def test_dockerfile_and_entrypoint_contract() -> None:
     assert "UI_PORT=8080" in entrypoint
 
 
+def test_dockerfile_copies_only_required_build_and_runtime_files() -> None:
+    """Slim stages copy only build-time metadata, sources, and the entrypoint."""
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY pyproject.toml README.md LICENSE ./" in dockerfile
+    assert "COPY src ./src" in dockerfile
+    assert "COPY docker-entrypoint.sh /workspace/docker-entrypoint.sh" in dockerfile
+    assert "chmod +x /workspace/docker-entrypoint.sh" in dockerfile
+    assert "COPY . ." not in dockerfile
+    assert "COPY . /workspace" not in dockerfile
+
+
+def test_ci_workflow_builds_container_image() -> None:
+    """CI builds the Docker image so Dockerfile regressions fail fast."""
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "docker build -t routa:ci ." in workflow
+
+
 def test_readme_docker_quickstart_publishes_only_the_hmi() -> None:
     """The WebSocket client runs server-side; only the HMI port is published."""
     readme = (ROOT / "README.md").read_text(encoding="utf-8")

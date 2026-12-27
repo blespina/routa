@@ -1,9 +1,9 @@
 # ==============================================================================
 # Routa Continuous Integration (.github/workflows/ci.yml)
 #
-# Runs `make verify` (ruff, pytest, schema-check) on pushes and pull requests
-# targeting `develop` and `main`. Fast feedback only — no Docker, LaTeX, or
-# release steps.
+# Runs `make verify` (ruff, pytest, schema-check) and builds the container
+# image on pushes targeting `develop` and `main`. Fast feedback only — no
+# LaTeX or release steps.
 # ==============================================================================
 
 name: CI
@@ -32,3 +32,12 @@ jobs:
 
       - name: Run lint, tests, and schema contract check
         run: make verify
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Build container image
+        run: docker build -t routa:ci .
