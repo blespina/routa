@@ -11,7 +11,7 @@
 Run the HMI connected to the stateless backend with zero host solver setup:
 
 ```bash
-docker run --rm -p 8080:8080 ghcr.io/blespina/routa:v1.0.0
+docker run --rm -p 8080:8080 ghcr.io/<owner>/routa:v1.0.0
 ```
 
 Open `http://localhost:8080`. The container runs the stateless backend on
@@ -54,7 +54,7 @@ $$\min Z = \sum_{i \in N(t_e)} P_i y_i + \sum_{k} \sum_{(i,j) \in E} c_{ijk} x_{
 5. **Locked Horizon Arcs:**
    $$x_{ijk} = 1 \quad \forall (i, j, k) \in \mathcal{L}(t_e)$$
 
-Complete mathematical derivations, valid inequalities, big-$M$ tightening, and ALNS operator mechanics live in [`docs/math_formulation.tex`](docs/math_formulation.tex).
+Complete mathematical derivations, valid inequalities, big-$M$ tightening, and $O(1)$ insertion delta evaluation live in [`docs/math_formulation.tex`](docs/math_formulation.tex); ALNS operator mechanics and configuration keys live in [`docs/alns.md`](docs/alns.md).
 
 ---
 
@@ -209,7 +209,7 @@ benchmark suite, measurement protocol, metric definitions, and report format.
 ├── main.py               # NiceGUI entry point for the testing user fixture
 ├── pyproject.toml        # Package metadata, extras, and Ruff configuration (NumPy docstrings)
 ├── mkdocs.yml            # MkDocs documentation configuration with mkdocstrings & Mermaid.js
-├── Dockerfile            # Container image exposing the local backend and HMI
+├── Dockerfile            # Container image running the stateless backend and HMI (port 8080 only)
 ├── docker-entrypoint.sh  # Starts the stateless server and HMI inside the container
 ├── CHANGELOG.md          # Release notes consumed by the CD release job
 ├── LICENSE               # MIT license
