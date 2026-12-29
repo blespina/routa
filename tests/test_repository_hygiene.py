@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import tomllib
 from pathlib import Path
@@ -20,7 +21,12 @@ PRIVATE_CONFIG_FILES = (
 )
 PRIVATE_NOTE_PATTERNS = ("private" + "_notes", "interview" + "_notes")
 RELEASE_HEADING = "## [1.0.0]"
+PRIVATE_OWNER = "private-owner"
+PRIVATE_NAME = "routa"
+PRIVATE_REPO = f"{PRIVATE_OWNER}/{PRIVATE_NAME}"
 PUBLIC_OWNER = "test-owner"
+PUBLIC_NAME = "routa-public"
+PUBLIC_REPO = f"{PUBLIC_OWNER}/{PUBLIC_NAME}"
 
 
 def _make_release_tree(path: Path) -> Path:
@@ -28,7 +34,7 @@ def _make_release_tree(path: Path) -> Path:
     tree = path / "work"
     tree.mkdir(parents=True)
     (tree / "README.md").write_text(
-        "ghcr.io/<owner>/routa and %3Cowner%3E\n", encoding="utf-8"
+        "ghcr.io/<owner>/<repo> and %3Cowner%3E/%3Crepo%3E\n", encoding="utf-8"
     )
     (tree / "docs").mkdir()
     (tree / "docs" / "index.md").write_text("# Docs\n", encoding="utf-8")
@@ -36,13 +42,25 @@ def _make_release_tree(path: Path) -> Path:
     (tree / ".github" / "workflows" / "ci.yml").write_text(
         "name: CI\n", encoding="utf-8"
     )
+    (tree / ".github" / "scripts").mkdir(parents=True)
+    (tree / ".github" / "scripts" / "sanitize_mirror.sh").write_text(
+        "#!/usr/bin/env bash\n", encoding="utf-8"
+    )
+    (tree / ".github" / "public_mirror").mkdir(parents=True)
+    (tree / ".github" / "public_mirror" / "cd.yaml").write_text(
+        "private template\n", encoding="utf-8"
+    )
     return tree
 
 
-def _run_sanitizer(tree: Path, owner: str = PUBLIC_OWNER) -> subprocess.CompletedProcess[str]:
+def _run_sanitizer(
+    tree: Path,
+    private_repo: str = PRIVATE_REPO,
+    public_repo: str = PUBLIC_REPO,
+) -> subprocess.CompletedProcess[str]:
     """Run the release sanitizer against a fixture tree."""
     return subprocess.run(
-        ["bash", str(SANITIZER), str(tree), owner],
+        ["bash", str(SANITIZER), str(tree), private_repo, public_repo],
         capture_output=True,
         text=True,
         check=False,
@@ -158,25 +176,118 @@ def test_changelog_release_section_is_extractable() -> None:
 
 
 def test_cd_workflow_orders_sanitization_before_publication() -> None:
-    """CD validates notes and mirror export before pushing public artifacts."""
+    """CD builds artifacts, validates mirror export, then pushes public artifacts."""
     workflow = (ROOT / ".github" / "workflows" / "cd.yaml").read_text(
         encoding="utf-8"
     )
     assert ".github/scripts/sanitize_mirror.sh" in workflow
+    assert '"${PRIVATE_REPO}" "${PUBLIC_REPO}"' in workflow
     assert "index($0, heading) == 1" in workflow
     assert "steps.mirror_export.outputs.work_dir" in workflow
+    assert "IMAGE_NAME: ${{ github.repository }}" in workflow
+    assert (
+        "PUBLIC_REPO: ${{ vars.PUBLIC_MIRROR_REPO || "
+        "format('{0}/routa-public', github.repository_owner) }}"
+    ) in workflow
     step_names = [
         line.strip().removeprefix("- name: ")
         for line in workflow.splitlines()
         if line.lstrip().startswith("- name: ")
     ]
+    docs_build = step_names.index("Build MkDocs site and PDF specification")
+    packages = step_names.index("Build Python distribution packages")
+    checksums = step_names.index("Generate release checksums")
     mirror = step_names.index("Build and validate sanitized public mirror snapshot")
     notes = step_names.index("Extract and validate release notes from CHANGELOG.md")
     docker = step_names.index("Build and push serve/UI Docker image + capture digest")
     push = step_names.index("Push sanitized snapshot to public mirror")
+    assert docs_build < checksums
+    assert packages < checksums
+    assert checksums < mirror
     assert mirror < docker
     assert notes < docker
     assert docker < push
+    assert "Publish release assets to public mirror" not in step_names
+    assert (
+        'if ! git diff --cached --quiet; then\n'
+        '            git commit -m "Release ${GITHUB_REF_NAME}"\n'
+        "          fi\n"
+        '          git tag -f "${GITHUB_REF_NAME}"\n'
+        "          git push origin HEAD --force\n"
+        '          git push origin "refs/tags/${GITHUB_REF_NAME}" --force'
+    ) in workflow
+    assert (
+        'gh release edit "${GITHUB_REF_NAME}" \\\n'
+        '              --title "Routa ${GITHUB_REF_NAME}" \\\n'
+        "              --notes-file /tmp/release_notes.md \\\n"
+        "              --draft=false\n"
+        '            gh release upload "${GITHUB_REF_NAME}"'
+    ) in workflow
+    assert "--clobber" in workflow
+
+
+def test_public_mirror_workflow_template_is_self_contained() -> None:
+    """Public CD template builds/publishes release assets without private tooling."""
+    workflow = (ROOT / ".github" / "public_mirror" / "cd.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert "IMAGE_NAME: ${{ github.repository }}" in workflow
+    assert "gh release create" in workflow
+    assert (
+        'gh release edit "${GITHUB_REF_NAME}" \\\n'
+        '              --title "Routa ${GITHUB_REF_NAME}" \\\n'
+        "              --notes-file /tmp/release_notes.md \\\n"
+        "              --draft=false\n"
+        '            gh release upload "${GITHUB_REF_NAME}"'
+    ) in workflow
+    assert "--clobber" in workflow
+    assert "docs/math_formulation.pdf" in workflow
+    assert "SHA256SUMS" in workflow
+    assert "sha256sum docs/math_formulation.pdf dist/* > SHA256SUMS" in workflow
+    assert "dist/*" in workflow
+    assert "needs: [verify, check_tag_on_main]" in workflow
+    assert "contents: write" in workflow
+    assert "packages: write" in workflow
+    assert workflow.count("${{ github.ref_name }}") == 1
+    assert "tags: |" in workflow
+    assert '"${GITHUB_REF_NAME}"' in workflow
+    for forbidden in (
+        "sanitize_mirror.sh",
+        "MIRROR_DEPLOY_TOKEN",
+        "MIRROR_REPO",
+        "routa-public",
+        "git push",
+        "rsync",
+    ):
+        assert forbidden not in workflow
+
+
+def test_sanitizer_rejects_invalid_repository_identifiers(tmp_path: Path) -> None:
+    """Repository arguments must be distinct and valid <owner>/<name> pairs."""
+    tree = _make_release_tree(tmp_path)
+    for private_repo, public_repo, expected in (
+        ("onlyname", PUBLIC_REPO, "invalid"),
+        ("/routa", PUBLIC_REPO, "invalid"),
+        (PRIVATE_REPO, "owner/", "invalid"),
+        ("bad owner/routa", PUBLIC_REPO, "invalid"),
+        (PRIVATE_REPO, "owner/bad name", "invalid"),
+        ("owner/a/b", PUBLIC_REPO, "invalid"),
+        ("owner/..", PUBLIC_REPO, "invalid"),
+        ("owner/...", PUBLIC_REPO, "invalid"),
+        ("owner/-rf", PUBLIC_REPO, "invalid"),
+        ("owner/repo.", PUBLIC_REPO, "invalid"),
+        ("owner/repo.git", PUBLIC_REPO, "invalid"),
+        ("owner/repo.GIT", PUBLIC_REPO, "invalid"),
+        ("a--b/routa", PUBLIC_REPO, "invalid"),
+        ("a" * 40 + "/routa", PUBLIC_REPO, "invalid"),
+        (f"owner/{'r' * 101}", PUBLIC_REPO, "invalid"),
+        ("", PUBLIC_REPO, "invalid"),
+        (PRIVATE_REPO, PRIVATE_REPO, "must differ"),
+        ("Owner/Repo", "owner/repo", "must differ"),
+    ):
+        result = _run_sanitizer(tree, private_repo, public_repo)
+        assert result.returncode != 0
+        assert expected in result.stderr
 
 
 def test_sanitizer_removes_private_paths_and_renders_owner(tmp_path: Path) -> None:
@@ -226,7 +337,162 @@ def test_sanitizer_removes_private_paths_and_renders_owner(tmp_path: Path) -> No
     assert not (tree / "docs" / "math_formulation.pdf").exists()
     assert (tree / ".env.example").exists()
     readme = (tree / "README.md").read_text(encoding="utf-8")
-    assert readme == f"ghcr.io/{PUBLIC_OWNER}/routa and {PUBLIC_OWNER}\n"
+    assert readme == f"ghcr.io/{PUBLIC_REPO} and {PUBLIC_REPO}\n"
+
+
+def test_sanitizer_rewrites_private_repo_urls_to_public_repo(tmp_path: Path) -> None:
+    """README URLs referencing the private repo are rewritten to the public one."""
+    tree = _make_release_tree(tmp_path)
+    (tree / "README.md").write_text(
+        "\n".join(
+            (
+                f"https://github.com/{PRIVATE_REPO}/releases/tag/v1.0.0",
+                f"https://{PRIVATE_OWNER}.github.io/{PRIVATE_NAME}/",
+                f"ghcr.io/{PRIVATE_REPO}:v1.0.0",
+                f"https://raw.githubusercontent.com/{PRIVATE_REPO}/main/README.md",
+                f"https://img.shields.io/github/v/release/{PRIVATE_REPO}?label=release",
+                f"git@github.com:{PRIVATE_REPO}.git",
+                f"https://github.com/{PRIVATE_REPO}2/releases/tag/v1.0.0",
+                f"https://github.com/{PRIVATE_REPO}.foo/releases/tag/v1.0.0",
+                f"clone {PRIVATE_REPO} today",
+                f"See {PRIVATE_REPO}.",
+                f"https://{PRIVATE_OWNER}.github.io/{PRIVATE_NAME}.",
+                f"https://github.com/{PRIVATE_OWNER.title()}/{PRIVATE_NAME.title()}/releases",
+                f"evil{PRIVATE_REPO}",
+                f"{PRIVATE_REPO} {PRIVATE_REPO}",
+                f"https://{PRIVATE_OWNER}.github.io/{PRIVATE_NAME} "
+                f"https://{PRIVATE_OWNER}.github.io/{PRIVATE_NAME}",
+                "lowercase %3cowner%3e/%3crepo%3e and <Owner>/<Repo>",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    (tree / "docs" / "other.md").write_text(
+        "docs <owner>/<repo> and %3Cowner%3E\n", encoding="utf-8"
+    )
+
+    result = _run_sanitizer(tree)
+    assert result.returncode == 0, result.stderr
+    readme = (tree / "README.md").read_text(encoding="utf-8")
+    assert f"https://github.com/{PUBLIC_REPO}/releases/tag/v1.0.0" in readme
+    assert f"https://{PUBLIC_OWNER}.github.io/{PUBLIC_NAME}/" in readme
+    assert f"ghcr.io/{PUBLIC_REPO}:v1.0.0" in readme
+    assert f"https://raw.githubusercontent.com/{PUBLIC_REPO}/main/README.md" in readme
+    assert f"https://img.shields.io/github/v/release/{PUBLIC_REPO}?label=release" in readme
+    assert f"git@github.com:{PUBLIC_REPO}.git" in readme
+    assert f"clone {PUBLIC_REPO} today" in readme
+    assert f"See {PUBLIC_REPO}." in readme
+    assert f"https://{PUBLIC_OWNER}.github.io/{PUBLIC_NAME}." in readme
+    assert f"https://github.com/{PUBLIC_REPO}/releases" in readme
+    assert f"lowercase {PUBLIC_REPO} and {PUBLIC_REPO}" in readme
+    # Longer repository names sharing the prefix must not be rewritten.
+    assert f"https://github.com/{PRIVATE_REPO}2/releases/tag/v1.0.0" in readme
+    assert f"https://github.com/{PRIVATE_REPO}.foo/releases/tag/v1.0.0" in readme
+    assert f"evil{PRIVATE_REPO}" in readme
+    assert f"{PUBLIC_REPO} {PUBLIC_REPO}" in readme
+    assert (
+        f"https://{PUBLIC_OWNER}.github.io/{PUBLIC_NAME} "
+        f"https://{PUBLIC_OWNER}.github.io/{PUBLIC_NAME}"
+    ) in readme
+    docs = (tree / "docs" / "other.md").read_text(encoding="utf-8")
+    assert docs == f"docs {PUBLIC_REPO} and {PUBLIC_OWNER}\n"
+
+
+def test_sanitizer_emits_public_safe_ignore_files_and_hygiene_tests(
+    tmp_path: Path,
+) -> None:
+    """Export replaces private ignore rules, tests, and CD with public-safe templates."""
+    tree = _make_release_tree(tmp_path)
+    (tree / ".gitignore").write_text(
+        "\n".join(PRIVATE_CONFIG_FILES) + "\n", encoding="utf-8"
+    )
+    (tree / ".dockerignore").write_text(
+        "\n".join(PRIVATE_NOTE_PATTERNS) + "\n", encoding="utf-8"
+    )
+    (tree / "tests").mkdir()
+    (tree / "tests" / "test_repository_hygiene.py").write_text(
+        "AGENTS" + ".md\n", encoding="utf-8"
+    )
+    (tree / ".github" / "workflows" / "cd.yaml").write_text(
+        "MIRROR_DEPLOY_TOKEN\n", encoding="utf-8"
+    )
+
+    result = _run_sanitizer(tree)
+    assert result.returncode == 0, result.stderr
+
+    templates = ROOT / ".github" / "public_mirror"
+    for exported, template in (
+        (tree / ".gitignore", templates / "gitignore"),
+        (tree / ".dockerignore", templates / "dockerignore"),
+        (
+            tree / "tests" / "test_repository_hygiene.py",
+            templates / "test_repository_hygiene.py",
+        ),
+        (tree / ".github" / "workflows" / "cd.yaml", templates / "cd.yaml"),
+    ):
+        assert exported.read_text(encoding="utf-8") == template.read_text(
+            encoding="utf-8"
+        )
+
+    exported_text = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in (
+            tree / ".gitignore",
+            tree / ".dockerignore",
+            tree / "tests" / "test_repository_hygiene.py",
+            tree / ".github" / "workflows" / "cd.yaml",
+        )
+    )
+    for token in (*PRIVATE_CONFIG_FILES, *PRIVATE_NOTE_PATTERNS):
+        assert token not in exported_text
+
+    assert not (tree / ".github" / "scripts" / "sanitize_mirror.sh").exists()
+    assert not (tree / ".github" / "public_mirror").exists()
+
+
+def test_public_mirror_export_passes_public_hygiene_tests(tmp_path: Path) -> None:
+    """Simulated public export passes every exported public hygiene test."""
+    tree = _make_release_tree(tmp_path)
+    for relative in (
+        "Dockerfile",
+        "docker-entrypoint.sh",
+        "pyproject.toml",
+        "LICENSE",
+        "CHANGELOG.md",
+        ".github/workflows/ci.yml",
+    ):
+        target = tree / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / relative, target)
+    (tree / "README.md").write_text(
+        (ROOT / "README.md").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+
+    result = _run_sanitizer(tree)
+    assert result.returncode == 0, result.stderr
+
+    completed = subprocess.run(
+        [sys.executable, "-m", "pytest", "tests/test_repository_hygiene.py", "-q"],
+        cwd=tree,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_public_mirror_hygiene_template_is_lint_clean() -> None:
+    """The public hygiene test template is Ruff-clean before export."""
+    template = ROOT / ".github" / "public_mirror" / "test_repository_hygiene.py"
+    result = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", str(template)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_sanitizer_removes_blocked_names_of_any_type_and_nested_artifacts(
@@ -339,6 +605,27 @@ def test_sanitizer_rejects_private_references_and_local_paths(tmp_path: Path) ->
         case = tmp_path / expected.replace(" ", "_")
         tree = _make_release_tree(case)
         (tree / "docs" / "leak.md").write_text(content, encoding="utf-8")
+        result = _run_sanitizer(tree)
+        assert result.returncode != 0
+        assert expected in result.stderr
+
+
+def test_sanitizer_rejects_unrendered_placeholders_and_private_refs_in_other_files(
+    tmp_path: Path,
+) -> None:
+    """Non-Markdown files cannot leak placeholders or private repository refs."""
+    cases = (
+        (f"see {PRIVATE_REPO}.\n", "private repository reference"),
+        (
+            f"see {PRIVATE_OWNER}.github.io/{PRIVATE_NAME}.\n",
+            "private repository reference",
+        ),
+        ("see <OWNER>/<REPO>\n", "unrendered public placeholder"),
+        ("see %3COWNER%3E\n", "unrendered public placeholder"),
+    )
+    for index, (content, expected) in enumerate(cases):
+        tree = _make_release_tree(tmp_path / f"case{index}")
+        (tree / "docs" / "leak.txt").write_text(content, encoding="utf-8")
         result = _run_sanitizer(tree)
         assert result.returncode != 0
         assert expected in result.stderr

@@ -6,10 +6,11 @@
 #   2. check_tag_on_main — hard-fails (exit 1) if the tagged commit is NOT an
 #                          ancestor of `origin/main` so tags created on `develop`
 #                          are visibly rejected and cannot trigger a release.
-#   3. release           — builds docs + PDF, pushes Docker image to GHCR with
-#                          immutable digest, extracts notes from CHANGELOG.md,
-#                          creates the GitHub Release, and syncs a sanitized
-#                          snapshot to the public mirror.
+#   3. release           — builds docs + PDF + Python packages, pushes Docker
+#                          image to GHCR with immutable digest, extracts notes
+#                          from CHANGELOG.md, creates the private GitHub Release,
+#                          and syncs the sanitized snapshot + release tag to the
+#                          public mirror (whose own CD publishes public assets).
 # ==============================================================================
 
 name: CD
@@ -21,8 +22,9 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository_owner }}/routa
-  MIRROR_REPO: ${{ github.repository_owner }}/routa-public
+  IMAGE_NAME: ${{ github.repository }}
+  PRIVATE_REPO: ${{ github.repository }}
+  PUBLIC_REPO: ${{ vars.PUBLIC_MIRROR_REPO || format('{0}/routa-public', github.repository_owner) }}
 
 jobs:
   # ----------------------------------------------------------------------------
@@ -84,19 +86,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Build and validate sanitized public mirror snapshot
-        id: mirror_export
-        run: |
-          set -euo pipefail
-          WORK_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mirror-work.XXXXXX")"
-
-          # Export exact tagged tree without internal git history
-          git archive --format=tar "${GITHUB_REF_NAME}" | tar -x -C "$WORK_DIR"
-
-          bash .github/scripts/sanitize_mirror.sh "$WORK_DIR" "${GITHUB_REPOSITORY_OWNER:-}"
-
-          echo "work_dir=$WORK_DIR" >> "$GITHUB_OUTPUT"
-
       - name: Extract and validate release notes from CHANGELOG.md
         id: notes
         run: |
@@ -130,11 +119,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends texlive-latex-base texlive-latex-extra latexmk
 
-      - name: Build MkDocs site, PDF specification, and checksums
+      - name: Build MkDocs site and PDF specification
         run: |
           make docs-build
           make pdf
-          sha256sum docs/math_formulation.pdf > SHA256SUMS
+
+      - name: Build Python distribution packages
+        run: |
+          python -m pip install build
+          python -m build --outdir dist
+
+      - name: Generate release checksums
+        run: |
+          sha256sum docs/math_formulation.pdf dist/* > SHA256SUMS
+
+      - name: Build and validate sanitized public mirror snapshot
+        id: mirror_export
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mirror-work.XXXXXX")"
+
+          # Export exact tagged tree without internal git history
+          git archive --format=tar "${GITHUB_REF_NAME}" | tar -x -C "$WORK_DIR"
+
+          bash .github/scripts/sanitize_mirror.sh "$WORK_DIR" "${PRIVATE_REPO}" "${PUBLIC_REPO}"
+
+          echo "work_dir=$WORK_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -167,15 +177,29 @@ jobs:
             echo "- Digest: \`${{ steps.docker_build.outputs.digest }}\`"
           } >> /tmp/release_notes.md
 
-      - name: Create GitHub Release with PDF and checksums
+      - name: Create GitHub Release with PDF, checksums, and packages
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            docs/math_formulation.pdf \
-            SHA256SUMS \
-            --title "Routa ${GITHUB_REF_NAME}" \
-            --notes-file /tmp/release_notes.md
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release edit "${GITHUB_REF_NAME}" \
+              --title "Routa ${GITHUB_REF_NAME}" \
+              --notes-file /tmp/release_notes.md \
+              --draft=false
+            gh release upload "${GITHUB_REF_NAME}" \
+              docs/math_formulation.pdf \
+              SHA256SUMS \
+              dist/* \
+              --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              docs/math_formulation.pdf \
+              SHA256SUMS \
+              dist/* \
+              --title "Routa ${GITHUB_REF_NAME}" \
+              --notes-file /tmp/release_notes.md
+          fi
 
       - name: Push sanitized snapshot to public mirror
         env:
@@ -185,7 +209,7 @@ jobs:
           WORK_DIR="${{ steps.mirror_export.outputs.work_dir }}"
           MIRROR_DIR="$(mktemp -d)"
 
-          git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/${MIRROR_REPO}.git" "$MIRROR_DIR"
+          git clone "https://x-access-token:${MIRROR_TOKEN}@github.com/${PUBLIC_REPO}.git" "$MIRROR_DIR"
           rsync -a --delete --exclude='.git/' "$WORK_DIR/" "$MIRROR_DIR/"
 
           cd "$MIRROR_DIR"
@@ -194,7 +218,7 @@ jobs:
           git add -A
           if ! git diff --cached --quiet; then
             git commit -m "Release ${GITHUB_REF_NAME}"
-            git tag -f "${GITHUB_REF_NAME}"
-            git push origin HEAD --force
-            git push origin "${GITHUB_REF_NAME}" --force
           fi
+          git tag -f "${GITHUB_REF_NAME}"
+          git push origin HEAD --force
+          git push origin "refs/tags/${GITHUB_REF_NAME}" --force

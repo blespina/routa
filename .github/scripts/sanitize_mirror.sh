@@ -1,28 +1,69 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$#" -ne 2 ]; then
-    echo "Usage: $0 <work_dir> <repository_owner>" >&2
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PUBLIC_MIRROR_DIR="$SCRIPT_DIR/../public_mirror"
+
+if [ "$#" -ne 3 ]; then
+    echo "Usage: $0 <work_dir> <private_repo> <public_repo>" >&2
+    echo "  Repositories must be in <owner>/<name> form." >&2
     exit 2
 fi
 
 WORK_DIR="$1"
-OWNER="$2"
+PRIVATE_REPO="$2"
+PUBLIC_REPO="$3"
+
+validate_repo() {
+    local label="$1"
+    local repo="$2"
+    local owner name
+    case "$repo" in
+        */*)
+            owner="${repo%%/*}"
+            name="${repo#*/}"
+            ;;
+        *)
+            echo "Error: invalid ${label} (expected <owner>/<name>): $repo" >&2
+            exit 1
+            ;;
+    esac
+    if [[ ! "$owner" =~ ^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$ ]]; then
+        echo "Error: invalid ${label} owner: $owner" >&2
+        exit 1
+    fi
+    if [ "${#owner}" -gt 39 ]; then
+        echo "Error: invalid ${label} owner (too long): $owner" >&2
+        exit 1
+    fi
+    if [ "${#name}" -gt 100 ]; then
+        echo "Error: invalid ${label} name (too long): $name" >&2
+        exit 1
+    fi
+    if [[ ! "$name" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$name" == -* ]] \
+        || [[ "$name" == *. ]] || [[ "$name" == *..* ]] \
+        || [[ "${name,,}" == *.git ]]; then
+        echo "Error: invalid ${label} name: $name" >&2
+        exit 1
+    fi
+}
 
 if [ ! -d "$WORK_DIR" ]; then
     echo "Error: work directory not found: $WORK_DIR" >&2
     exit 1
 fi
-if [ -z "$OWNER" ]; then
-    echo "Error: repository owner is empty" >&2
+validate_repo "private repository" "$PRIVATE_REPO"
+validate_repo "public repository" "$PUBLIC_REPO"
+
+if [ "${PRIVATE_REPO,,}" = "${PUBLIC_REPO,,}" ]; then
+    echo "Error: private and public repositories must differ: $PRIVATE_REPO" >&2
     exit 1
 fi
-case "$OWNER" in
-    *[!A-Za-z0-9-]*)
-        echo "Error: invalid repository owner: $OWNER" >&2
-        exit 1
-        ;;
-esac
+
+PRIVATE_OWNER="${PRIVATE_REPO%%/*}"
+PRIVATE_NAME="${PRIVATE_REPO#*/}"
+PUBLIC_OWNER="${PUBLIC_REPO%%/*}"
+PUBLIC_NAME="${PUBLIC_REPO#*/}"
 
 if [ -n "$(find "$WORK_DIR" -type l -print -quit)" ]; then
     echo "Sanitization failed: symbolic link present" >&2
@@ -76,15 +117,48 @@ if [ -d "$WORK_DIR/docs" ]; then
         -delete
 fi
 
-# Render repository owner into public README (GitHub Markdown cannot evaluate expressions)
+# Replace private ignore rules, hygiene tests, and CD workflow with public-safe templates
+for template in gitignore dockerignore test_repository_hygiene.py cd.yaml; do
+    if [ ! -f "$PUBLIC_MIRROR_DIR/$template" ]; then
+        echo "Error: missing public mirror template: $template" >&2
+        exit 1
+    fi
+done
+mkdir -p "$WORK_DIR/tests" "$WORK_DIR/.github/workflows"
+cp "$PUBLIC_MIRROR_DIR/gitignore" "$WORK_DIR/.gitignore"
+cp "$PUBLIC_MIRROR_DIR/dockerignore" "$WORK_DIR/.dockerignore"
+cp "$PUBLIC_MIRROR_DIR/test_repository_hygiene.py" \
+    "$WORK_DIR/tests/test_repository_hygiene.py"
+cp "$PUBLIC_MIRROR_DIR/cd.yaml" "$WORK_DIR/.github/workflows/cd.yaml"
+
+# Remove private-only release tooling from the public export
+rm -f "$WORK_DIR/.github/scripts/sanitize_mirror.sh"
+rmdir "$WORK_DIR/.github/scripts" 2>/dev/null || true
+rm -rf "$WORK_DIR/.github/public_mirror"
+
+# Render public repository identity into public README (GitHub Markdown cannot
+# evaluate expressions), rewriting any private repo URLs to the public repo.
 if [ ! -f "$WORK_DIR/README.md" ]; then
     echo "Error: README.md missing from release archive" >&2
     exit 1
 fi
-sed -i \
-    -e "s/%3Cowner%3E/${OWNER}/g" \
-    -e "s/<owner>/${OWNER}/g" \
-    "$WORK_DIR/README.md"
+escape_regex_literal() {
+    printf '%s' "$1" | sed -e 's/\./\\./g'
+}
+PRIVATE_REPO_PATTERN="$(escape_regex_literal "$PRIVATE_REPO")"
+PRIVATE_OWNER_PATTERN="$(escape_regex_literal "$PRIVATE_OWNER")"
+PRIVATE_NAME_PATTERN="$(escape_regex_literal "$PRIVATE_NAME")"
+export PUBLIC_OWNER PUBLIC_NAME PUBLIC_REPO PRIVATE_REPO PRIVATE_OWNER PRIVATE_NAME
+while IFS= read -r -d '' md_file; do
+    perl -pi -e '
+        s/%3Cowner%3E/$ENV{PUBLIC_OWNER}/gi;
+        s/<owner>/$ENV{PUBLIC_OWNER}/gi;
+        s/%3Crepo%3E/$ENV{PUBLIC_NAME}/gi;
+        s/<repo>/$ENV{PUBLIC_NAME}/gi;
+        s{(?<![A-Za-z0-9._-])\Q$ENV{PRIVATE_REPO}\E(\.git)?(\.)?(?![A-Za-z0-9._-])}{$ENV{PUBLIC_REPO} . ($1 // "") . ($2 // "")}gei;
+        s{(?<![A-Za-z0-9._-])\Q$ENV{PRIVATE_OWNER}\E\.github\.io/\Q$ENV{PRIVATE_NAME}\E(\.)?(?![A-Za-z0-9._-])}{$ENV{PUBLIC_OWNER} . ".github.io/" . $ENV{PUBLIC_NAME} . ($1 // "")}gei;
+    ' "$md_file"
+done < <(find "$WORK_DIR" -type f -name '*.md' -print0)
 
 # Abort before any public push if forbidden files, private paths, or secrets remain
 if [ -n "$(find "$WORK_DIR" \
@@ -118,14 +192,11 @@ fi
 assert_no_matches() {
     local description="$1"
     local pattern="$2"
+    local grep_flags="${3:-}"
     local -a scan_files=()
     local file file_list
     if ! file_list="$(cd "$WORK_DIR" && find . -type f \
-        ! -path './.git/*' \
-        ! -path './.gitignore' \
-        ! -path './.dockerignore' \
-        ! -path './.github/workflows/cd.yaml' \
-        ! -path './.github/scripts/sanitize_mirror.sh')"; then
+        ! -path './.git/*')"; then
         echo "Sanitization failed: file scan error" >&2
         exit 1
     fi
@@ -139,7 +210,7 @@ assert_no_matches() {
     fi
     local output status
     set +e
-    output="$(cd "$WORK_DIR" && grep -E "$pattern" "${scan_files[@]}")"
+    output="$(cd "$WORK_DIR" && grep -E $grep_flags "$pattern" "${scan_files[@]}")"
     status=$?
     set -e
     if [ "$status" -eq 0 ]; then
@@ -156,6 +227,10 @@ assert_no_matches() {
 
 assert_no_matches "forbidden internal reference" \
     "AGENTS\.md|opencode\.json|open_code\.json"
+assert_no_matches "unrendered public placeholder" \
+    "%3C(owner|repo)%3E|<(owner|repo)>" "-i"
+assert_no_matches "private repository reference" \
+    "(^|[^A-Za-z0-9._-])(${PRIVATE_REPO_PATTERN}(\\.git)?(\\.)?|${PRIVATE_OWNER_PATTERN}\\.github\\.io/${PRIVATE_NAME_PATTERN}(\\.)?)([^A-Za-z0-9._-]|$)" "-i"
 assert_no_matches "private path or secret reference" \
     "/home/|/Users/|[A-Za-z]:\\\\|GEMINI_API_KEY|OPENAI_API_KEY|MIRROR_DEPLOY_TOKEN|private_notes|interview_notes"
 assert_no_matches "credential-shaped literal" \

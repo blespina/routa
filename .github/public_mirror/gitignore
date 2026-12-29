@@ -1,0 +1,64 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.py[cod]
+*.so
+
+# C extensions
+*.egg-info/
+dist/
+build/
+eggs/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Unit test / coverage reports
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.ruff_cache/
+.mypy_cache/
+
+# Documentation & LaTeX build artifacts
+site/
+docs/*.pdf
+docs/*.aux
+docs/*.fdb_latexmk
+docs/*.fls
+docs/*.log
+docs/*.out
+docs/*.synctex.gz
+
+# IDE / Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Local environment overrides
+.env
+.env.*
+.envrc
+!.env.example
+
+# Simulation, benchmark & release-staging outputs
+runs/
+benchmark_runs/
+SHA256SUMS
+RELEASE_NOTES.md
+*.log
+
+# Scratch and ephemeral artifacts
+scratch/
+*.tmp
+*.bak
+*.orig
+.ipynb_checkpoints/

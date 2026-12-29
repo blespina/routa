@@ -1,8 +1,8 @@
 # Routa
 
-[![Release](https://img.shields.io/github/v/release/%3Cowner%3E/routa?label=release)](https://github.com/%3Cowner%3E/routa/releases/tag/v1.0.0) 
-[![Docs](https://img.shields.io/badge/docs-MkDocs%20\(v1.0.0\)-blue)](https://%3Cowner%3E.github.io/routa/) 
-[![PDF Spec](https://img.shields.io/badge/spec-PDF%20\(v1.0.0\)-red)](https://github.com/%3Cowner%3E/routa/releases/download/v1.0.0/math_formulation.pdf) 
+[![Release](https://img.shields.io/github/v/release/%3Cowner%3E/%3Crepo%3E?label=release)](https://github.com/%3Cowner%3E/%3Crepo%3E/releases/tag/v1.0.0) 
+[![Docs](https://img.shields.io/badge/docs-MkDocs%20\(v1.0.0\)-blue)](https://%3Cowner%3E.github.io/%3Crepo%3E/) 
+[![PDF Spec](https://img.shields.io/badge/spec-PDF%20\(v1.0.0\)-red)](https://github.com/%3Cowner%3E/%3Crepo%3E/releases/download/v1.0.0/math_formulation.pdf) 
 [![Python](https://img.shields.io/badge/python-%3E%3D3.11-3776AB?logo=python&logoColor=white)](pyproject.toml)
 
 
@@ -11,7 +11,7 @@
 Run the HMI connected to the stateless backend with zero host solver setup:
 
 ```bash
-docker run --rm -p 8080:8080 ghcr.io/<owner>/routa:v1.0.0
+docker run --rm -p 8080:8080 ghcr.io/<owner>/<repo>:v1.0.0
 ```
 
 Open `http://localhost:8080`. The container runs the stateless backend on
